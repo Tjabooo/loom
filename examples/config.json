@@ -1,0 +1,13 @@
+{
+  "port": 4747,
+  "accounts": [
+    { "id": "personal", "label": "Personal", "dir": "~/.claude" },
+    { "id": "work", "label": "Work", "dir": "~/.claude-work" }
+  ],
+  "defaults": { "account": "personal", "model": "opus", "effort": "high", "mode": "auto" },
+  "palette": "~/.config/pattern/current/palette.json",
+  "font": "",
+  "browser": "",
+  "idleMinutes": 45,
+  "notify": true
+}

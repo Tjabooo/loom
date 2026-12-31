@@ -1,0 +1,14 @@
+[Unit]
+Description=loom, a workspace for Claude Code (http://127.0.0.1:4747)
+@BIND@
+
+[Service]
+ExecStart=@NODE@ @DIR@/bin/loom serve
+Environment=PATH=%h/.local/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin
+Restart=on-failure
+RestartSec=2
+# Threads run in their own processes and outlive the server: a restart must leave them alone.
+KillMode=process
+
+[Install]
+WantedBy=@TARGET@

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>loom</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<nav id="rail" aria-label="Threads"></nav>
+<div class="split" data-split="rail" role="separator" aria-label="Resize thread list"></div>
+<main id="main"></main>
+<div class="split" data-split="dock" role="separator" aria-label="Resize side panel"></div>
+<aside id="dock" aria-label="Sub agents and code changes"></aside>
+<div id="drop" hidden><p>Drop images to attach them</p></div>
+<div id="offline" hidden role="status">Lost the connection to loom. Trying again. Your agents keep running.</div>
+</body>
+</html>

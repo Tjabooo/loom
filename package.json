@@ -1,0 +1,10 @@
+{
+  "name": "loom",
+  "version": "0.1.0",
+  "description": "A desktop workspace for Claude Code: every sub agent side by side, code changes as they happen, colours from your desktop palette",
+  "type": "module",
+  "license": "MIT",
+  "bin": { "loom": "bin/loom" },
+  "engines": { "node": ">=22" },
+  "scripts": { "start": "node bin/loom serve", "test": "node --test --test-timeout=30000 test/*.test.mjs" }
+}

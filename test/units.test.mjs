@@ -1,0 +1,55 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
+globalThis.document = { addEventListener() {} };
+const { markdown, partial, diffHtml, hunksOf, colour } = await import('../public/code.js');
+import { convert, cleanPrompt } from '../src/convert.mjs';
+import { lineReader } from '../src/config.mjs';
+import { changes } from '../src/git.mjs';
+import { sanitize } from '../src/palette.mjs';
+
+test('partial JSON gives the code written so far', () => {
+  assert.deepEqual(partial('{"file_path":"/a.js","content":"let a = \\"x'), { file_path: '/a.js', content: 'let a = "x' });
+  assert.deepEqual(partial('{"a":"1\\n2\\'), { a: '1\n2' });
+  assert.deepEqual(partial('{"a":"\\u00e'), { a: '' });
+  assert.deepEqual(partial('{"replace_all":false,"new_string":"y"}'), { new_string: 'y' });
+  assert.deepEqual(partial(''), {});
+});
+test('markdown escapes markup and refuses script links', () => {
+  assert.ok(!markdown('<img src=x onerror=alert(1)>').includes('<img'));
+  assert.ok(!markdown('[x](javascript:alert(1))').includes('<a'));
+  assert.ok(!markdown('`<b>`').includes('<b>'));
+  assert.match(markdown("[x](https://a.b/\"onclick=\"y)"), /href="https:\/\/a\.b\/&quot;onclick=&quot;y"/);
+  assert.match(markdown('- a\n  - b\n- c'), /<ul><li>a<ul><li>b<\/li><\/ul><\/li><li>c<\/li><\/ul>/);
+  assert.match(markdown('|a|b|\n|-|-|\n|1|2|'), /<td>2<\/td>/);
+  assert.match(markdown('```js\nconst a = 1\n```'), /<i class="k">const<\/i>/);
+  assert.match(markdown('**bold** and `co*de*`'), /<strong>bold<\/strong> and <code>co\*de\*<\/code>/);
+});
+test('unfinished markdown never hangs or throws', () => { const s = '# a\n- b\n  1. c\n```js\nx\n| a |\n> q\n**b `c'; for (let i = 0; i <= s.length; i++) markdown(s.slice(0, i)); });
+test('diffs count, limit and escape', () => {
+  const x = hunksOf('Edit', { old_string: 'a\nb\nc', new_string: 'a\n<B>\nc' });
+  assert.deepEqual(x[0].lines, [' a', '-b', '+<B>', ' c']);
+  assert.deepEqual(hunksOf('Edit', { old_string: 'a\nb\nc\nd', new_string: 'x\nb\nc\ny' })[0].lines, ['-a', '+x', ' b', ' c', '-d', '+y']);
+  const d = diffHtml(x, 'js', { limit: 2 }); assert.equal(d.hidden, 2); assert.ok(!diffHtml(x, 'js').html.includes('<B>'));
+  assert.ok(!colour('"<script>"', 'js').includes('<script>'));
+});
+test('lines survive being split inside a character', () => {
+  const got = [], r = lineReader(l => got.push(l)), b = Buffer.from('{"a":"å"}\n{"b":1}\n'); for (const x of b) r(Buffer.from([x])); assert.deepEqual(got, ['{"a":"å"}', '{"b":1}']);
+});
+test('messages become events', () => {
+  const blob = () => 'img';
+  assert.deepEqual(convert({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'x', content: [{ type: 'image', source: { data: 'aa', media_type: 'image/png' } }, { type: 'text', text: 'hi' }] }] } }, { blob }), [{ k: 'out', agent: null, id: 'x', text: 'hi', images: ['img'] }]);
+  assert.equal(cleanPrompt('<system-reminder>x</system-reminder>hello'), 'hello');
+  assert.equal(cleanPrompt('<command-name>/fix</command-name><command-args>it</command-args>'), '/fix it');
+  assert.equal(convert({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'x', content: 'z'.repeat(90000) }] } }, { blob })[0].text.length < 21000, true);
+});
+test('changes cover commits, edits and new files since the base', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-git-')), g = (...a) => execFileSync('git', ['-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a]).toString().trim();
+  g('init', '-q'); fs.writeFileSync(path.join(d, 'a.txt'), 'one\n'); g('add', '.'); g('commit', '-qm', 'a'); const base = g('rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(d, 'a.txt'), 'two\n'); g('commit', '-qam', 'b'); fs.writeFileSync(path.join(d, 'ny å.txt'), 'x\ny\n'); fs.writeFileSync(path.join(d, 'bin'), Buffer.from([0, 1]));
+  const c = await changes(d, base), by = Object.fromEntries(c.files.map(f => [f.path, f]));
+  assert.deepEqual([by['a.txt'].add, by['a.txt'].del, by['ny å.txt'].add, by.bin.binary], [1, 1, 2, true]);
+  assert.equal((await changes(d, null)).files.some(f => f.path === 'a.txt'), false);
+  assert.equal((await changes(os.tmpdir(), null)).repo, null);
+  fs.rmSync(d, { recursive: true });
+});
+test('a palette can only set colours', () => { const p = sanitize({ colors: { bg: 'url(x)', accent: '#ff0000' }, term: ['#111111', 'x'] }); assert.equal(p.colors.accent, '#ff0000'); assert.match(p.colors.bg, /^#/); assert.equal(p.term.length, 16); });

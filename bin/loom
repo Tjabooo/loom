@@ -1,0 +1,34 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { dirs, ensureDirs, loadConfig, token } from '../src/config.mjs';
+
+const [cmd = 'open', ...rest] = process.argv.slice(2);
+const cfg = loadConfig();
+const url = () => { ensureDirs(); return `http://127.0.0.1:${cfg.port}/enter?token=${token()}`; };
+
+if (cmd === 'serve') await import('../src/server.mjs');
+else if (cmd === 'url') console.log(url());
+else if (cmd === 'open') {
+  const names = cfg.browser ? [cfg.browser] : ['chromium', 'google-chrome-stable', 'brave', 'vivaldi-stable', 'microsoft-edge-stable'];
+  const find = n => n.includes('/') ? n : (process.env.PATH || '/usr/bin').split(':').concat('/usr/bin').map(d => path.join(d, n)).find(p => fs.existsSync(p));
+  const bin = names.map(find).find(Boolean);
+  ensureDirs();
+  const ticket = crypto.randomBytes(18).toString('base64url');
+  fs.writeFileSync(path.join(dirs.run, `ticket-${ticket}`), '', { mode: 0o600 });
+  const address = `http://127.0.0.1:${cfg.port}/enter?ticket=${ticket}`;
+  // The window gets its own profile, so it shares nothing with your browser.
+  const args = bin ? [`--app=${address}`, `--user-data-dir=${path.join(dirs.data, 'window')}`, '--class=loom', '--ozone-platform-hint=auto', '--no-first-run', '--no-default-browser-check', '--password-store=basic', ...rest] : [address];
+  spawn(bin || 'xdg-open', args, { detached: true, stdio: 'ignore' }).unref();
+} else {
+  console.log(`loom ${JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url))).version}
+
+  loom          open the window
+  loom serve    run the server (normally loom.service does)
+  loom url      print the address with its key, for another browser
+
+Settings: ${path.join(dirs.config, 'config.json')}`);
+  if (!['help', '-h', '--help', '-v', '--version'].includes(cmd)) process.exitCode = 1;
+}
