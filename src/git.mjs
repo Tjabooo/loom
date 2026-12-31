@@ -51,6 +51,7 @@ export async function changes(cwd, base) {
     const f = { path: name, status: 'A', add: 0, del: 0, hunks: [] };
     files.push(f);
     try {
+      if (name.endsWith('/')) { f.nested = f.binary = true; continue; }
       const p = path.join(root, name), st = fs.lstatSync(p);
       if (!st.isFile() || st.size > MAX_NEW_BYTES) { f.binary = true; continue; }
       const buf = fs.readFileSync(p);

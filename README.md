@@ -49,8 +49,9 @@ ties the service to a session target instead. Update with `git pull && ./install
 | `Ctrl+K` | Go to a thread, or change the theme |
 | `Alt+1` `Alt+2` `Alt+3` | Thread, agents, changes |
 | `Alt+↑` `Alt+↓` | Previous or next thread |
+| `Alt+←`, mouse back | Where you were before |
 | `Shift+Tab` | Permission mode |
-| `Esc` | Stop the current turn |
+| `Esc` | Stop the current turn; from an agent, back to its lead |
 
 ## Configuration
 

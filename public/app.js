@@ -84,7 +84,14 @@ function show(v) {
 }
 function drawTabs() { document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === store.view))); }
 
-function open(id) {
+// Where you were before, for the mouse's back button and Alt+Left.
+const trail = [];
+const here = () => (store.view === 'wall' ? 'wall' : store.open);
+function back() { while (trail.length) { const to = trail.pop(); if (to === here()) continue; if (to === 'wall') show('wall'); else open(to, true); return; } }
+const nameOf = id => (id.startsWith('w:') ? store.live.find(s => 'w:' + s.session === id) : store.threads.get(id))?.title;
+
+function open(id, returning) {
+  if (!returning && view && here() !== id) { trail.push(here()); trail.splice(0, trail.length - 50); }
   if (store.view === 'wall') store.view = 'thread';
   store.open = id; if (id && !id.startsWith('w:')) localStorage.open = id;
   clear();
@@ -115,26 +122,30 @@ function thread(id, given) {
     title.textContent = t.title || 'New thread'; document.title = `${t.state === 'waiting' ? '(!) ' : ''}${t.title || 'loom'}`;
     where.textContent = [tilde(t.project || t.cwd), t.worktree ? 'own copy' : '', t.copyOf ? 'a copy' : '', t.elsewhere ? (t.ended ? 'ended' : 'in a terminal') : ''].filter(Boolean).join(' · ');
     if (foot instanceof Composer) foot.draw(); else terminalFoot(foot, t, id.slice(2));
+    const lead = t.parent && nameOf(t.parent); up.hidden = !lead; up.textContent = lead ? `‹ ${lead}` : '';
     feed.drawLive(); agents.draw();
   };
   const off = m.subscribe((w, e) => { if (w === 'reset' || (w === 'event' && (e.k === 'ask' || e.k === 'asked'))) drawAsks(); });
   title.ondblclick = () => !id.startsWith('w:') && threadMenu(title, m.meta);
   const source = m.meta?.copyOf && store.live.some(s => s.session === m.meta.copyOf) ? h('button.quietly', { type: 'button', onclick: () => open('w:' + m.meta.copyOf) }, 'Go to the live one') : null;
-  main.append(h('header.bar', null, h('div.names', null, title, where), source, tabs), feed.el, asks, foot.el || foot);
+  const up = h('button.up', { type: 'button', title: 'Back to the lead (Esc)', hidden: true, onclick: () => open(m.meta.parent) });
+  main.append(h('header.bar', null, up, h('div.names', null, title, where), source, tabs), feed.el, asks, foot.el || foot);
   const cut = h('div.split.across', { 'data-split': 'agents', role: 'separator', 'aria-label': 'Resize sub agents' });
   dock.append(agents.el, cut, changes.el);
   drawAsks(); refresh(); foot.focus?.();
-  view = { refresh, composer: foot instanceof Composer ? foot : null, close() { off(); feed.close(); agents.close(); changes.close(); } };
+  view = { refresh, up: () => !up.hidden && (up.click(), true), composer: foot instanceof Composer ? foot : null, close() { off(); feed.close(); agents.close(); changes.close(); } };
 }
 
 // Under a session that runs in a terminal: follow it, move it here, or copy it.
 function terminalFoot(foot, t, session) {
-  const working = t.busy || t.tasks?.length, key = [t.ended, working, t.moving].join();
+  const working = t.busy || t.tasks?.length, lead = t.parent && nameOf(t.parent), key = [t.ended, working, t.moving, lead].join();
   if (foot.dataset.key === key) return; foot.dataset.key = key;
   const act = (label, about, run, main) => h(main ? 'button.go' : 'button.quietly', { type: 'button', title: about, onclick: e => { const b = e.currentTarget; b.disabled = true; attempt(Promise.resolve(run()).finally(() => { b.disabled = false; })); } }, label);
   const now = () => api('move', { session }).then(arrive);
   const copy = act('Make a copy', 'Starts a second conversation from here. The terminal keeps the original.', () => api('threads', { resume: session, cwd: t.cwd, title: t.title, account: t.account }).then(x => { store.threads.set(x.id, x); open(x.id); }));
   if (t.ended) return foot.replaceChildren(h('p', null, 'This session has ended.'), act('Continue it here', 'Goes on with the same conversation', now, true));
+  // Moving an agent would end it while its lead waits for the report.
+  if (lead) return foot.replaceChildren(h('p', null, 'Live view of an agent. It answers to its lead, so write to the lead instead.'), copy, act('Back to the lead', 'Esc', async () => open(t.parent), true));
   if (t.moving) return foot.replaceChildren(h('p', null, 'Moves here as soon as it finishes what it is doing.'), act('Move now', 'Cuts off the step it is on', now), act('Cancel', 'Leave it in the terminal', () => api('move', { session, cancel: true })));
   foot.replaceChildren(h('p', null, 'Live from the terminal. To write to it from here, move it.'), copy,
     ...(working ? [act('Move now', 'Cuts off the step it is on, and any sub agents inside it', now), act('Move when it\u2019s done', 'Waits for it to finish, then ends it in the terminal and goes on here', () => api('move', { session, wait: true }), true)]
@@ -195,6 +206,7 @@ addEventListener('keydown', e => {
     return e.preventDefault();
   }
   if (e.altKey && !e.ctrlKey) {
+    if (k === 'arrowleft') { e.preventDefault(); return back(); }
     const v = { 1: 'thread', 2: 'agents', 3: 'changes' }[k];
     if (v && store.open) { e.preventDefault(); if (store.view !== v) show(v); return; }
     if (k === 'arrowdown' || k === 'arrowup') {
@@ -203,6 +215,8 @@ addEventListener('keydown', e => {
   }
   if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.length === 1 && view?.composer && !/^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(document.activeElement?.tagName) && !$('.menu')) view.composer.focus();
 });
+addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented && !$('.menu') && !$('dialog[open]') && store.view !== 'wall' && view?.up?.()) e.preventDefault(); });
+addEventListener('mouseup', e => { if (e.button === 3) { e.preventDefault(); back(); } });
 let drags = 0;
 const drop = $('#drop'), images = e => [...(e.dataTransfer?.types || [])].includes('Files');
 addEventListener('dragenter', e => { if (images(e)) { drags++; drop.hidden = !view?.composer; } });

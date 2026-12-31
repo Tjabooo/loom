@@ -139,17 +139,17 @@ export class Changes {
   }
   file(f, repo, fresh, open) {
     const abs = f.abs || `${repo}/${f.path}`, who = this.m.touched.get(abs), a = who?.agent && this.m.agents.get(who.agent);
-    const cut = f.path.lastIndexOf('/') + 1, name = f.abs ? relative(f.path, this.m.meta?.cwd) : f.path;
+    const name = f.abs ? relative(f.path, this.m.meta?.cwd) : f.path;
     const c2 = name.lastIndexOf('/') + 1;
     const d = h('details.file', { open }, h('summary', null,
       who ? h('i.who', { style: `--c:${a ? `var(--a${a.colour})` : 'var(--accent)'}`, title: a ? a.desc : 'The main thread' }) : h('i.who'),
-      h('span.name', { title: abs }, h('span', null, name.slice(0, c2)), h('b', null, name.slice(c2) || f.path.slice(cut))),
+      h('span.name', { title: abs }, h('span', null, name.slice(0, c2)), h('b', null, name.slice(c2))),
       f.status === 'A' ? h('small', null, 'new') : f.status === 'D' ? h('small', null, 'deleted') : f.status === 'R' ? h('small', { title: f.from }, 'renamed') : null,
       h('ins', null, `+${f.add}`), h('del', null, `−${f.del}`)));
     const fill = limit => {
       const x = diffHtml(f.hunks, langOf(f.path), { limit, fresh });
       d.querySelector('.diff')?.remove(); d.querySelector('.folded')?.remove();
-      d.append(f.binary ? h('p.quiet.diff', null, 'Not a text file') : h('div.diff', { html: x.html }));
+      d.append(f.binary ? h('p.quiet.diff', null, f.nested ? 'A separate git repository inside this one' : 'Not a text file') : h('div.diff', { html: x.html }));
       if (x.hidden || f.cut) d.append(h('button.folded', { type: 'button', onclick: () => fill(Infinity) }, x.hidden ? `${x.hidden} more lines` : 'The rest is too long to show'));
     };
     if (open) fill(160); else d.addEventListener('toggle', () => { if (d.open && !d.querySelector('.diff')) fill(160); });

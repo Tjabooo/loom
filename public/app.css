@@ -70,6 +70,7 @@ ins { color: var(--ok); text-decoration: none; } del { color: var(--alert); text
 .bar { display: flex; align-items: center; gap: 12px; padding: 0 14px; height: 48px; flex: none; border-bottom: var(--hair); }
 .names { flex: 1; min-width: 0; } .names > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .names h1 { font-size: 13px; line-height: 1.35; } .names p { font-size: 11px; color: var(--quiet); line-height: 1.35; }
+.up { flex: 0 1 auto; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; } .up:hover { background: var(--raised); }
 .tabs { display: flex; gap: 2px; } .tabs button { padding: 4px 9px; border-radius: 5px; color: var(--quiet); }
 .tabs button:hover { color: var(--fg); } .tabs [aria-pressed=true] { background: var(--raised); color: var(--fg); }
 .feed { flex: 1; overflow-y: auto; min-height: 0; overflow-anchor: none; padding: 14px 0 18px; }
