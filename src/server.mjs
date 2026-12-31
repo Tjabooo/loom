@@ -137,9 +137,9 @@ function page(all, before, limit) {
 let live = [], liveKey = '';
 const watchers = new Map();
 function refreshLive() {
-  const own = new Set([...threads.values()].filter(t => t.sock).map(t => t.meta.session));
-  live = liveSessions(cfg.accounts).filter(s => !own.has(s.session));
-  const key = JSON.stringify(live.map(s => [s.session, s.busy, s.title]));
+  const own = new Map([...threads.values()].filter(t => t.sock).map(t => [t.meta.session, t.meta.id]));
+  live = liveSessions(cfg.accounts).filter(s => !own.has(s.session)).map(s => ({ ...s, parent: s.parent && (own.get(s.parent) || 'w:' + s.parent) }));
+  const key = JSON.stringify(live.map(s => [s.session, s.busy, s.title, s.parent, s.tasks]));
   if (key !== liveKey) { liveKey = key; broadcast({ k: 'live', live }); }
 }
 setInterval(() => { if (windows.size) refreshLive(); }, 2500);

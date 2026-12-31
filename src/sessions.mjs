@@ -92,16 +92,68 @@ function alive(m) {
     return !m.procStart || stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] === String(m.procStart);
   } catch { return false; }
 }
+// The main checkout a folder belongs to, and whether the folder is a separate worktree of it.
+const repos = new Map();
+function repoOf(cwd) {
+  if (repos.has(cwd)) return repos.get(cwd);
+  let r = null;
+  for (let d = cwd; d && d !== path.dirname(d); d = path.dirname(d)) {
+    const g = path.join(d, '.git');
+    let st; try { st = fs.statSync(g); } catch { continue; }
+    if (st.isDirectory()) r = { root: d, linked: false };
+    else { const m = fs.readFileSync(g, 'utf8').match(/^gitdir:\s*(.+?)\/\.git\/worktrees\//); r = { root: m ? m[1] : d, linked: !!m }; }
+    break;
+  }
+  repos.set(cwd, r);
+  return r;
+}
+const parentPid = pid => { try { const s = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); return +s.slice(s.lastIndexOf(')') + 2).split(' ')[1]; } catch { return 0; } };
+
+// Who started a session: the Claude process above it, or, for an unattended session in a git worktree
+// (started through systemd, tmux and the like), the latest session sitting in that repository's main checkout.
+function starterOf(s, all) {
+  for (let p = parentPid(s.pid), n = 0; p > 1 && n < 30; p = parentPid(p), n++) { const up = all.find(x => x.pid === p && x !== s); if (up) return up.session; }
+  if (s.entry === 'cli' || !s.repo?.linked) return null;
+  const leads = all.filter(x => x !== s && x.repo?.root === s.repo.root && !x.repo.linked);
+  const seated = leads.filter(x => x.entry === 'cli');
+  return (seated.length ? seated : leads).sort((a, b) => b.started - a.started)[0]?.session || null;
+}
+
+const endings = new Map();
+/** Built-in sub agents of a session that have not finished: their transcript does not end with a final answer. */
+export function runningAgents(file) {
+  const dir = path.join(file.slice(0, -6), 'subagents'), out = [];
+  for (const n of list(dir)) {
+    if (!n.endsWith('.jsonl')) continue;
+    const f = path.join(dir, n);
+    let st; try { st = fs.statSync(f); } catch { continue; }
+    if (Date.now() - st.mtimeMs > 20 * 60000) continue;
+    let e = endings.get(f);
+    if (e?.size !== st.size) {
+      let over = false;
+      for (const l of readTail(f, 64 << 10).text.split('\n')) if (/"type":\s?"(user|assistant)"/.test(l)) try { over = isFinal(JSON.parse(l)); } catch {}
+      let meta = {}; try { meta = JSON.parse(fs.readFileSync(f.replace(/\.jsonl$/, '.meta.json'), 'utf8')); } catch {}
+      endings.set(f, e = { size: st.size, over, key: meta.toolUseId || n.slice(6, -6), desc: meta.description || 'Sub agent' });
+    }
+    if (!e.over) out.push({ key: e.key, desc: e.desc });
+  }
+  return out;
+}
+export const isFinal = m => m.type === 'assistant' && m.message?.stop_reason === 'end_turn';
+
 /** Sessions running right now anywhere on this machine: terminals, scripts, other apps. */
 export function liveSessions(accounts) {
-  const out = new Map();
+  const all = [], seen = new Set();
   for (const a of accounts) for (const f of list(path.join(a.dir, 'sessions'))) {
     if (!f.endsWith('.json')) continue;
     let m; try { m = JSON.parse(fs.readFileSync(path.join(a.dir, 'sessions', f), 'utf8')); } catch { continue; }
-    if (out.has(m.sessionId) || !alive(m)) continue;
+    if (seen.has(m.sessionId) || !alive(m)) continue;
     const file = locate(m.sessionId, a), d = file && describe(file);
     if (!d) continue;
-    out.set(m.sessionId, { session: m.sessionId, account: a.id, cwd: m.cwd, busy: m.status === 'busy', title: d.title || m.name || d.prompt, at: d.at, started: m.startedAt });
+    seen.add(m.sessionId);
+    // Unnamed sessions are called after their folder plus two random characters.
+    const folder = path.basename(m.cwd || ''), name = m.name?.replace(/-[0-9a-f]{2}$/, '') === folder ? folder : m.name;
+    all.push({ session: m.sessionId, pid: m.pid, entry: m.entrypoint, repo: repoOf(m.cwd), account: a.id, cwd: m.cwd, busy: m.status === 'busy', title: d.title || name || d.prompt, at: d.at, started: m.startedAt || 0, tasks: runningAgents(file) });
   }
-  return [...out.values()];
+  return all.map(s => { const { pid, entry, repo, ...rest } = s; return { ...rest, parent: starterOf(s, all), repo: repo?.root || null, linked: !!repo?.linked, unattended: entry !== 'cli' }; });
 }

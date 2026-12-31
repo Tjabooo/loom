@@ -40,6 +40,7 @@ function patch(p) {
 const flushMeta = () => { clearTimeout(metaTimer); writeJson(metaFile, meta); };
 
 let child = null, generation = 0, stopping = false, turnActive = false, lastActive = Date.now(), limitHit = null, interrupted = false;
+const names = new Map();         // task id -> description
 const tasks = new Map();         // task id -> tool use id
 const asks = new Map();          // request id -> request
 const pending = new Map();       // control request id -> resolve
@@ -57,7 +58,7 @@ function control(request, ms = 15000) {
 function refreshState() {
   const state = asks.size ? 'waiting' : turnActive ? 'running' : tasks.size ? 'agents' : 'idle';
   lastActive = Date.now();
-  patch({ state, agents: tasks.size, asks: asks.size });
+  patch({ state, agents: tasks.size, asks: asks.size, tasks: [...tasks].map(([task, key]) => ({ key, desc: names.get(task) || 'Sub agent' })) });
 }
 
 function start() {
@@ -204,7 +205,7 @@ function onSystem(m) {
     case 'task_started': {
       if (m.task_type && m.task_type !== 'local_agent') return;
       const key = m.tool_use_id || m.task_id;
-      tasks.set(m.task_id, key);
+      tasks.set(m.task_id, key); names.set(m.task_id, m.description);
       emit({ k: 'task', key, task: m.task_id, status: 'running', desc: m.description, type: m.subagent_type, parent: m.parent_task_id });
       setTimeout(() => {
         const s = subagentMeta(meta.session, m.task_id, accountOf());

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { convert } from './convert.mjs';
 import { holdBlob } from './blobs.mjs';
-import { readTail } from './sessions.mjs';
+import { isFinal, readTail } from './sessions.mjs';
 
 const MAIN_TAIL = 3 << 20, AGENT_TAIL = 512 << 10, AGENT_FRESH = 20 * 60000, MAX_AGENTS = 24, KEEP = 3000, MAX_READ = 8 << 20;
 
@@ -44,7 +44,7 @@ class Tail {
 
 export class Watcher {
   constructor(file, onEvent) {
-    this.file = file; this.onEvent = null; this.events = []; this.seq = 0; this.agents = new Map(); this.done = new Set();
+    this.file = file; this.onEvent = null; this.events = []; this.seq = 0; this.agents = new Map();
     this.main = new Tail(file, MAIN_TAIL, m => this.record(m, null));
     this.scan();
     // The files are read one after the other, so put the backlog in the order it happened.
@@ -74,12 +74,11 @@ export class Watcher {
       const status = text.match(/<status>([^<]+)/)?.[1] || 'completed';
       // Background commands report the same way; only agents have a metadata file.
       const meta = key && /^[\w-]+$/.test(id || '') && this.metaOf(id);
-      if (meta) { this.done.add(id); this.push({ k: 'task', key, task: id, status, desc: meta.description, type: meta.agentType }, t); }
+      if (meta) { this.push({ k: 'task', key, task: id, status, desc: meta.description, type: meta.agentType }, t); }
     }
     if (m.type === 'user' && Array.isArray(c)) for (const b of c) {
       const r = m.toolUseResult;
       if (b.type === 'tool_result' && r?.agentId && r.status === 'completed') {
-        this.done.add(r.agentId);
         this.push({ k: 'task', key: b.tool_use_id, task: r.agentId, status: 'completed', tokens: r.totalTokens, tools: r.totalToolUseCount, ms: r.totalDurationMs }, t);
       }
     }
@@ -100,8 +99,15 @@ export class Watcher {
       const task = n.slice(6, -6), file = path.join(dir, n);
       const meta = this.metaOf(task) || {};
       const key = meta.toolUseId || task;
-      this.push({ k: 'task', key, task, status: this.done.has(task) ? 'completed' : 'running', desc: meta.description || task, type: meta.agentType, worktree: meta.worktreePath }, st.birthtimeMs || st.mtimeMs);
-      this.agents.set(n, new Tail(file, AGENT_TAIL, m => this.record(m, key)));
+      this.push({ k: 'task', key, task, status: 'running', desc: meta.description || 'Sub agent', type: meta.agentType, worktree: meta.worktreePath }, st.birthtimeMs || st.mtimeMs);
+      // A final answer ends an agent; anything after it means it was woken again.
+      let over = false;
+      this.agents.set(n, new Tail(file, AGENT_TAIL, m => {
+        this.record(m, key);
+        if (isFinal(m) === over) return;
+        over = !over;
+        this.push({ k: 'task', key, task, status: over ? 'completed' : 'running' }, Date.parse(m.timestamp) || Date.now());
+      }));
     }
   }
   poll() {

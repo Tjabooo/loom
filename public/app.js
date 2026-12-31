@@ -1,5 +1,5 @@
 import { $, h, api, askText, attempt, menu, toast, ago, base, tilde, clock } from './util.js';
-import { announce, command, model, on, reload, start, store } from './store.js';
+import { announce, childrenOf, command, model, on, reload, start, store } from './store.js';
 import { Feed } from './feed.js';
 import { Agents, Changes, Wall } from './panels.js';
 import { Composer, askCard } from './composer.js';
@@ -14,7 +14,7 @@ function item(t, id) {
   const unread = !id.startsWith('w:') && t.updated > (+localStorage['seen:' + id] || 0) + 1500 && t.state === 'idle' && store.open !== id;
   return h('button.item' + (store.open === id && store.view !== 'wall' ? '.on' : '') + (t.state && t.state !== 'idle' ? '.' + t.state : '') + (unread ? '.unread' : ''),
     { type: 'button', onclick: () => open(id), oncontextmenu: e => { e.preventDefault(); if (!id.startsWith('w:')) threadMenu(e.currentTarget, t); } },
-    h('span', null, t.title || 'New thread'), h('small', null, say.length ? (t.state === 'waiting' ? say[0] : t.agents ? say[1] : say[0]) : ago(t.updated || t.at)));
+    h('span', null, t.title || 'New thread'), h('small', null, say.length ? (t.state !== 'waiting' && t.agents ? say.at(-1) : say[0]) : ago(t.updated || t.at)));
 }
 function threadMenu(anchor, t) {
   menu(anchor, [
@@ -24,6 +24,29 @@ function threadMenu(anchor, t) {
     { label: 'Archive', about: 'Stops it if it is running', run: () => attempt(api('archive', { id: t.id, archived: true }).then(() => { if (store.open === t.id) open(null); })) },
   ]);
 }
+// A thread with everything it started below it: built-in sub agents and sessions of their own.
+const folded = new Set(JSON.parse(localStorage.folded || '[]'));
+function branch(t, id, depth = 0) {
+  const kids = depth < 4 ? childrenOf(id) : [], tasks = t.tasks || [], n = kids.length + tasks.length;
+  const row = item({ ...t, agents: kids.filter(k => k.busy).length + tasks.length }, id);
+  if (!n) return row;
+  const shut = folded.has(id);
+  const fold = h('button.fold', { type: 'button', 'aria-expanded': String(!shut), 'aria-label': shut ? 'Show agents' : 'Hide agents', onclick: () => { if (shut) folded.delete(id); else folded.add(id); localStorage.folded = JSON.stringify([...folded].slice(-50)); drawRail(); } }, shut ? '▸' : '▾');
+  return h('div.branch', null, h('div.stem', null, fold, row), shut ? null : h('div.kids', null,
+    tasks.map(a => h('button.item.running', { type: 'button', title: 'A sub agent inside this thread', onclick: () => { open(id); if (store.view === 'changes') show('thread'); } }, h('span', null, a.desc), h('small', null, 'working'))),
+    kids.map(s => branch({ ...s, state: s.busy ? 'running' : 'idle' }, 'w:' + s.session, depth + 1))));
+}
+function outside() {
+  const ids = new Set([...store.threads.values()].filter(t => !t.archived).map(t => t.id).concat(store.live.map(s => 'w:' + s.session)));
+  const top = store.live.filter(s => !ids.has(s.parent)).sort((a, b) => a.started - b.started), stray = new Map(), out = [];
+  for (const s of top) {
+    // Agents whose lead is gone stay together under the name of their repository.
+    if (s.unattended && s.linked) (stray.get(s.repo) || stray.set(s.repo, []).get(s.repo)).push(s);
+    else out.push(branch({ ...s, state: s.busy ? 'running' : 'idle' }, 'w:' + s.session));
+  }
+  for (const [repo, list] of stray) out.push(h('div.branch', null, h('p.lost', { title: tilde(repo) }, `${base(repo)}, no lead running`), h('div.kids', null, list.map(s => branch({ ...s, state: s.busy ? 'running' : 'idle' }, 'w:' + s.session, 1)))));
+  return out;
+}
 function drawRail() {
   const groups = new Map();
   for (const t of [...store.threads.values()].filter(t => !t.archived).sort((a, b) => b.updated - a.updated)) (groups.get(t.project) || groups.set(t.project, []).get(t.project)).push(t);
@@ -32,9 +55,9 @@ function drawRail() {
   rail.replaceChildren(
     h('div.top', null, h('button.new', { type: 'button', title: 'Ctrl+N', onclick: () => open(null) }, 'New thread'), h('button.wallbtn' + (store.view === 'wall' ? '.on' : ''), { type: 'button', title: 'Everything running on this machine (Ctrl+E)', onclick: () => show('wall') }, busy ? `Wall ${busy}` : 'Wall')),
     h('div.threads', null,
-      ...[...groups].map(([dir, list]) => h('section', null, h('h3', { title: tilde(dir) }, base(tilde(dir))), list.slice(0, 30).map(t => item(t, t.id)))),
+      ...[...groups].map(([dir, list]) => h('section', null, h('h3', { title: tilde(dir) }, base(tilde(dir))), list.slice(0, 30).map(t => branch(t, t.id)))),
       store.live.length ? h('section', null, h('h3', { title: 'Claude Code sessions running outside loom. You can follow them here.' }, 'In terminals'),
-        [...store.live].sort((a, b) => b.busy - a.busy || a.title.localeCompare(b.title)).map(s => item({ ...s, state: s.busy ? 'running' : 'idle' }, 'w:' + s.session))) : null),
+        outside()) : null),
     meters());
   $('.threads', rail).scrollTop = scroll;
 }
@@ -67,13 +90,13 @@ function open(id) {
   clear();
   if (!id) { fresh(); announce([]); return drawRail(); }
   localStorage['seen:' + id] = Date.now();
-  thread(id); announce([id]); drawRail();
+  thread(id); drawRail();
   document.body.classList.toggle('focus-agents', store.view === 'agents'); document.body.classList.toggle('focus-changes', store.view === 'changes'); drawTabs();
 }
 
 function thread(id, given) {
   const m = given || model(id), feed = new Feed(m, { onMore: () => attempt(reload(id, 3000).then(n => { if (store.open === id) { clear(); thread(id, n); } })) });
-  const agents = new Agents(m), changes = new Changes(m);
+  const agents = new Agents(m, { open, onIds: ids => announce([id, ...ids]) }), changes = new Changes(m);
   const title = h('h1'), where = h('p'), asks = h('div.asks');
   const tabs = h('div.tabs', { role: 'group', 'aria-label': 'View' }, ...[['thread', 'Thread', 'Alt+1'], ['agents', 'Agents', 'Alt+2'], ['changes', 'Changes', 'Alt+3']].map(([v, l, k]) => h('button', { type: 'button', 'data-v': v, title: k, onclick: () => show(v) }, l)));
   let foot;
@@ -92,7 +115,7 @@ function thread(id, given) {
     title.textContent = t.title || 'New thread'; document.title = `${t.state === 'waiting' ? '(!) ' : ''}${t.title || 'loom'}`;
     where.textContent = [tilde(t.project || t.cwd), t.worktree ? 'own copy' : '', t.elsewhere ? (t.ended ? 'ended' : 'in a terminal') : ''].filter(Boolean).join(' · ');
     if (foot instanceof Composer) foot.draw(); else { $('p', foot).textContent = t.ended ? 'This session has ended.' : 'Following a session that runs in a terminal.'; $('button', foot).textContent = t.ended ? 'Continue it here' : 'Branch off here'; }
-    feed.drawLive();
+    feed.drawLive(); agents.draw();
   };
   const off = m.subscribe((w, e) => { if (w === 'reset' || (w === 'event' && (e.k === 'ask' || e.k === 'asked'))) drawAsks(); });
   title.ondblclick = () => !id.startsWith('w:') && threadMenu(title, m.meta);

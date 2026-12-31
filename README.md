@@ -15,7 +15,8 @@ A desktop workspace for Claude Code: every sub agent side by side, code changes 
   own git worktree can be picked separately.
 - **Images.** Paste, drop or attach them. Screenshots an agent reads or makes show up inline.
 - **The wall.** Everything running on the machine in one grid, including Claude Code sessions in your terminals.
-  Follow them read-only, or branch off into loom.
+  Agents a lead session started sit in a tree under it, also when they were launched through systemd. Follow them
+  read-only, or branch off into loom.
 - **Agents survive.** Every thread is its own process. Close the window or restart the server and they carry on.
 - **Several accounts.** Usage for each one is always visible, and a thread that runs out can continue on another account
   with the same conversation.

@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { execFileSync, spawn } from 'node:child_process';
 globalThis.document = { addEventListener() {} };
 const { markdown, partial, diffHtml, hunksOf, colour } = await import('../public/code.js');
 import { convert, cleanPrompt } from '../src/convert.mjs';
@@ -65,5 +65,21 @@ test('a terminal session is followed, with its agents and without its background
     fs.appendFileSync(main, late.slice(40) + done('b77', 'T9') + done('a1', 'T1')); w.poll();
     assert.deepEqual(got.map(e => [e.k, e.text || e.status]), [['text', 'klar å'], ['task', 'completed']]);
   } finally { w.close(); fs.rmSync(d, { recursive: true }); }
+});
+test('sessions know who started them: by process, and by worktree when the process tree is cut', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-tree-')), acc = path.join(d, 'acc'), repo = path.join(d, 'repo'), wt = path.join(d, 'agents/fix'); fs.mkdirSync(path.join(acc, 'sessions'), { recursive: true });
+  const g = (...a) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a]); fs.mkdirSync(repo); g('init', '-q'); g('commit', '-q', '--allow-empty', '-m', 'x'); g('worktree', 'add', '-q', wt);
+  const kid = spawn('sleep', ['20']), sleepers = [kid];
+  // A process whose parent is not one of the sessions, like one started through systemd.
+  const cut = +execFileSync('sh', ['-c', 'setsid sleep 20 >/dev/null 2>&1 & echo $!']).toString(); 
+  const add = (id, pid, cwd, entrypoint, startedAt) => { fs.mkdirSync(path.join(acc, 'projects/p'), { recursive: true }); fs.writeFileSync(path.join(acc, 'projects/p', id + '.jsonl'), JSON.stringify({ type: 'user', cwd, message: {} }) + '\n'); fs.writeFileSync(path.join(acc, 'sessions', id + '.json'), JSON.stringify({ pid, sessionId: id, cwd, entrypoint, startedAt, status: 'busy', name: path.basename(cwd) + '-3f' })); };
+  add('old', 1, repo, 'cli', 1); add('lead', process.pid, repo, 'cli', 5); add('byproc', kid.pid, d, 'sdk-cli', 6); add('bytree', cut, wt, 'sdk-cli', 7);
+  const sub = path.join(acc, 'projects/p/lead/subagents'); fs.mkdirSync(sub, { recursive: true });
+  for (const [n, stop] of [['a1', 'tool_use'], ['a2', 'end_turn']]) { fs.writeFileSync(path.join(sub, `agent-${n}.jsonl`), JSON.stringify({ type: 'assistant', message: { content: [], stop_reason: stop } }) + '\n'); fs.writeFileSync(path.join(sub, `agent-${n}.meta.json`), JSON.stringify({ description: n, toolUseId: 't' + n })); }
+  const { liveSessions } = await import('../src/sessions.mjs');
+  try {
+    const by = Object.fromEntries(liveSessions([{ id: 'x', dir: acc }]).map(s => [s.session, s]));
+    assert.deepEqual([by.lead.parent, by.old.parent, by.byproc.parent, by.bytree.parent, by.bytree.title], [null, null, 'lead', 'lead', 'fix']); assert.deepEqual(by.lead.tasks, [{ key: 'ta1', desc: 'a1' }]);
+  } finally { sleepers.forEach(p => p.kill()); process.kill(cut); fs.rmSync(d, { recursive: true }); }
 });
 test('a palette can only set colours', () => { const p = sanitize({ colors: { bg: 'url(x)', accent: '#ff0000' }, term: ['#111111', 'x'] }); assert.equal(p.colors.accent, '#ff0000'); assert.match(p.colors.bg, /^#/); assert.equal(p.term.length, 16); });

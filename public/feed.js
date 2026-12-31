@@ -116,7 +116,7 @@ export class Feed {
   }
   task(e) {
     if (this.agent) return;
-    const a = this.model.agents.get(e.key); if (!a || !e.status) return;
+    const a = this.model.agents.get(e.key); if (!a || !e.status || e.same) return;
     if (e.status === 'running') {
       const t = this.tools.get(e.key);
       if (t && !this.compact && !t.dot) { t.dot = true; t.row.querySelector('.warp')?.append(h('b', { style: `--s:${a.slot + 1};--c:var(--a${a.colour})` })); }

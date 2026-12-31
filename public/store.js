@@ -46,6 +46,7 @@ export class Model {
     this.last = Math.max(this.last, e.i);
     if (e.k === 'tool' && isAgentTool(e.name)) this.agent(e.id, { desc: e.input.description, type: e.input.subagent_type, prompt: e.input.prompt });
     if (e.k === 'task') {
+      e.same = !!e.status && this.agents.get(e.key)?.status === e.status;
       const a = this.agent(e.key, { task: e.task, desc: e.desc, type: e.type, worktree: e.worktree, tokens: e.tokens, tools: e.tools, ms: e.ms, status: e.status });
       if (e.status === 'running') this.begin(a, e.t); else if (e.status) { a.last = ''; this.finish(a, e.t); }
     }
@@ -96,6 +97,8 @@ export function announce(ids = watching) {
 }
 addEventListener('focus', () => announce()); addEventListener('blur', () => announce());
 
+/** Sessions of their own that this thread started. */
+export const childrenOf = id => store.live.filter(s => s.parent === id).sort((a, b) => a.title.localeCompare(b.title));
 export const command = (id, c) => api('command', { id, command: c });
 
 export function applyPalette(p) {

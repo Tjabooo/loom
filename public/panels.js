@@ -2,24 +2,34 @@
 import { h, api, attempt, duration, count, base, relative } from './util.js';
 import { Feed, liveCode } from './feed.js';
 import { diffHtml, langOf, partial } from './code.js';
-import { command, isEditTool, model, store } from './store.js';
+import { COLOURS, childrenOf, command, isEditTool, model, store } from './store.js';
 
 const facts = a => [a.start && duration((a.end || Date.now()) - a.start), a.tokens && `${count(a.tokens)} tok`, a.tools && `${a.tools} steps`].filter(Boolean).join(' · ');
 
 export class Agents {
-  constructor(m) {
-    this.m = m; this.lanes = new Map(); this.opened = new Set(); this.shut = new Set();
+  constructor(m, { open, onIds } = {}) {
+    this.m = m; this.open = open; this.onIds = onIds; this.sessions = new Map(); this.lanes = new Map(); this.opened = new Set(); this.shut = new Set();
     this.grid = h('div.lanes'); this.past = h('div.past');
     this.title = h('h2', null, 'Sub agents');
     this.el = h('section.agents', { 'aria-label': 'Sub agents' }, h('header', null, this.title), this.grid, this.past);
     this.off = m.subscribe(w => { if (w === 'reset' || w === 'agents') this.draw(); else if (w === 'event') this.soon(); });
-    this.tick = setInterval(() => { for (const [k, l] of this.lanes) { const a = m.agents.get(k); if (a?.status === 'running') l.facts.textContent = facts(a); } }, 1000);
+    this.tick = setInterval(() => { for (const [k, l] of this.lanes) { const a = this.sessions.get(k) || m.agents.get(k); if (a?.status === 'running') l.facts.textContent = facts(a); } }, 1000);
     this.draw();
   }
   close() { this.off(); clearInterval(this.tick); for (const l of this.lanes.values()) l.feed.close(); }
   soon() { this.t ||= setTimeout(() => { this.t = 0; this.draw(); }, 80); }
   draw() {
-    const all = [...this.m.agents.values()].filter(a => a.status !== 'starting' || a.events.length);
+    // Sessions of their own that this one started get a lane too, with the same life cycle.
+    const kids = childrenOf(this.m.id), ids = kids.map(s => 'w:' + s.session);
+    for (const [k, a] of this.sessions) if (!ids.includes(k) && a.status === 'running') { a.status = 'completed'; a.end = Date.now(); }
+    for (const s of kids) {
+      const k = 'w:' + s.session, a = this.sessions.get(k) || { key: k, session: true, colour: (this.sessions.size + 1) % COLOURS, start: s.started };
+      const status = s.busy ? 'running' : 'completed';
+      if (a.status !== status) { a.status = status; a.end = s.busy ? 0 : s.at; }
+      a.desc = s.title; this.sessions.set(k, a);
+    }
+    if (ids.join() !== this.idKey) { this.idKey = ids.join(); this.onIds?.(ids); }
+    const all = [...[...this.m.agents.values()].filter(a => a.status !== 'starting' || a.events.length), ...this.sessions.values()];
     const busy = all.filter(a => a.status === 'running');
     // Finished lanes stay until something newer needs the room, so an ending never just vanishes.
     const fresh = all.filter(a => a.status !== 'running' && a.end && Date.now() - a.end < 90000);
@@ -28,10 +38,10 @@ export class Agents {
     for (const a of show) {
       let l = this.lanes.get(a.key);
       if (!l) {
-        const feed = new Feed(this.m, { agent: a.key, compact: true });
+        const feed = a.session ? new Feed(model(a.key), { compact: true }) : new Feed(this.m, { agent: a.key, compact: true });
         l = { feed, facts: h('small'), name: h('strong'), now: h('p.now'), stop: h('button.quietly', { type: 'button', title: 'Stop this sub agent', onclick: () => attempt(command(this.m.id, { c: 'stopTask', task: a.task })) }, 'Stop'),
           hide: h('button.quietly', { type: 'button', title: 'Close this lane', onclick: () => { this.shut.add(a.key); this.opened.delete(a.key); this.draw(); } }, 'Close') };
-        l.el = h('article.lane', { style: `--c:var(--a${a.colour})` }, h('header', null, l.name, l.facts, l.stop, l.hide), feed.el, l.now);
+        l.el = h('article.lane', { style: `--c:var(--a${a.colour})` }, h('header', null, a.session ? h('button.title', { type: 'button', title: 'Open this session', onclick: () => this.open(a.key) }, l.name) : l.name, l.facts, l.stop, l.hide), feed.el, l.now);
         this.lanes.set(a.key, l); this.grid.append(l.el);
         l.el.ondblclick = e => { if (e.target.closest('header')) l.el.classList.toggle('big'); };
       }
@@ -39,7 +49,7 @@ export class Agents {
       l.el.classList.toggle('over', !run); l.el.classList.toggle('bad', a.status === 'failed');
       l.name.textContent = a.desc || 'Sub agent'; l.name.title = a.type || '';
       l.facts.textContent = (run ? '' : { completed: 'Done · ', failed: 'Failed · ', stopped: 'Stopped · ' }[a.status] || '') + facts(a);
-      l.stop.hidden = !run || this.m.meta?.elsewhere; l.hide.hidden = run;
+      l.stop.hidden = !run || a.session || this.m.meta?.elsewhere; l.hide.hidden = run;
       l.now.textContent = run && a.last || ''; l.now.hidden = !l.now.textContent;
     }
     this.grid.style.setProperty('--n', Math.min(show.length, 3) || 1);
@@ -169,14 +179,19 @@ export class Wall {
   }
   ids() {
     const own = [...store.threads.values()].filter(t => !t.archived && t.state && t.state !== 'idle').map(t => t.id);
-    return [...own, ...store.live.filter(s => s.busy || Date.now() - s.at < 15 * 60000).map(s => 'w:' + s.session)].slice(0, 16);
+    const rest = store.live.filter(s => s.busy || Date.now() - s.at < 15 * 60000 || childrenOf('w:' + s.session).some(k => k.busy)).sort((a, b) => a.started - b.started).map(s => 'w:' + s.session);
+    // A lead comes first, with what it started right behind it.
+    const all = [...own, ...rest], out = [], seen = new Set();
+    const add = id => { if (seen.has(id) || !all.includes(id)) return; seen.add(id); out.push(id); childrenOf(id).forEach(s => add('w:' + s.session)); };
+    all.filter(id => { const s = id.startsWith('w:') && store.live.find(x => 'w:' + x.session === id); return !s || !all.includes(s.parent); }).forEach(add); all.forEach(add);
+    return out.slice(0, 20);
   }
   close() { clearInterval(this.tick); for (const t of this.tiles.values()) t.close(); }
   draw() {
     const ids = this.ids(), want = new Map();
     for (const id of ids) {
       const m = model(id); want.set(id, [m, null]);
-      for (const a of m.running()) if (want.size < 24) want.set(`${id}#${a.key}`, [m, a]);
+      for (const a of m.running()) if (want.size < 28) want.set(`${id}#${a.key}`, [m, a]);
     }
     for (const [k, t] of this.tiles) if (!want.has(k) || want.get(k)[0] !== t.m) { t.close(); t.el.remove(); this.tiles.delete(k); }
     for (const [k, [m, a]] of want) {
@@ -185,15 +200,15 @@ export class Wall {
         const feed = new Feed(m, { compact: true, agent: a?.key || null });
         t = { m, feed, name: h('strong'), sub: h('small'), close: () => feed.close() };
         t.el = h('article.lane.tile' + (a ? '.child' : ''), { style: `--c:${a ? `var(--a${a.colour})` : 'var(--accent)'}` }, h('header', null, h('button.title', { type: 'button', onclick: () => this.open(m.id) }, t.name), t.sub), feed.el);
-        this.tiles.set(k, t);
-        const parent = a && this.tiles.get(m.id); if (parent) { let at = parent.el; while (at.nextSibling?.classList.contains('child')) at = at.nextSibling; at.after(t.el); } else this.grid.append(t.el);
+        this.tiles.set(k, t); this.grid.append(t.el);
       }
       const x = m.meta || {}, state = a ? 'running' : x.state;
       t.name.textContent = a ? a.desc : x.title || 'New thread';
-      t.sub.textContent = a ? facts(a) : [base(x.project || x.cwd), x.account, { waiting: 'needs you', idle: 'quiet', agents: 'agents working' }[state]].filter(Boolean).join(' · ');
+      t.sub.textContent = a ? facts(a) : [base(x.project || x.cwd), x.account, x.parent && 'agent', { waiting: 'needs you', idle: 'quiet', agents: 'agents working' }[state]].filter(Boolean).join(' · ');
       t.el.classList.toggle('over', state === 'idle'); t.el.classList.toggle('needs', state === 'waiting');
     }
-    const n = this.tiles.size;
+    const n = this.tiles.size, order = [...want.keys()].map(k => this.tiles.get(k).el);
+    if (order.some((el, i) => this.grid.children[i] !== el)) this.grid.append(...order);
     this.grid.style.setProperty('--n', Math.max(1, Math.min(n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4, Math.floor(this.grid.clientWidth / 320))));
     const busy = [...want.keys()].length;
     this.head.textContent = busy ? `${busy} agent${busy > 1 ? 's' : ''} on this machine` : 'Everything running';
