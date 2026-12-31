@@ -48,7 +48,7 @@ export class Agents {
     this.past.hidden = !rest.length;
     this.title.textContent = busy.length ? `${busy.length} sub agent${busy.length > 1 ? 's' : ''} working` : 'Sub agents';
     this.el.classList.toggle('empty', !show.length && !rest.length);
-    this.onCount?.(show.length);
+    this.el.classList.toggle('calm', !show.length);
   }
 }
 
@@ -194,7 +194,7 @@ export class Wall {
       t.el.classList.toggle('over', state === 'idle'); t.el.classList.toggle('needs', state === 'waiting');
     }
     const n = this.tiles.size;
-    this.grid.style.setProperty('--n', n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4);
+    this.grid.style.setProperty('--n', Math.max(1, Math.min(n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4, Math.floor(this.grid.clientWidth / 320))));
     const busy = [...want.keys()].length;
     this.head.textContent = busy ? `${busy} agent${busy > 1 ? 's' : ''} on this machine` : 'Everything running';
     if (!n && !this.none) this.grid.append(this.none = h('p.quiet', null, 'Nothing is running. Start a thread, or run claude in any terminal and it shows up here.')); else if (n) { this.none?.remove(); this.none = null; }

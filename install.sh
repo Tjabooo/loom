@@ -20,7 +20,7 @@ Comment=Workspace for Claude Code
 Exec=$node $dir/bin/loom open
 Icon=loom
 Categories=Development;
-StartupWMClass=loom
+StartupWMClass=chrome-127.0.0.1__enter-Default
 D
 sed -e "s|@NODE@|$node|; s|@DIR@|$dir|; s|@TARGET@|$target|; s|@BIND@|$bind|" "$dir/systemd/loom.service.in" > "$units/loom.service"
 systemctl --user daemon-reload

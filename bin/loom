@@ -20,7 +20,7 @@ else if (cmd === 'open') {
   fs.writeFileSync(path.join(dirs.run, `ticket-${ticket}`), '', { mode: 0o600 });
   const address = `http://127.0.0.1:${cfg.port}/enter?ticket=${ticket}`;
   // The window gets its own profile, so it shares nothing with your browser.
-  const args = bin ? [`--app=${address}`, `--user-data-dir=${path.join(dirs.data, 'window')}`, '--class=loom', '--ozone-platform-hint=auto', '--no-first-run', '--no-default-browser-check', '--password-store=basic', ...rest] : [address];
+  const args = bin ? [`--app=${address}`, `--user-data-dir=${path.join(dirs.data, 'window')}`, '--ozone-platform-hint=auto', '--no-first-run', '--no-default-browser-check', '--password-store=basic', ...rest] : [address];
   spawn(bin || 'xdg-open', args, { detached: true, stdio: 'ignore' }).unref();
 } else {
   console.log(`loom ${JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url))).version}

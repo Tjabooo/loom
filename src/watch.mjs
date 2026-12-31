@@ -71,7 +71,9 @@ export class Watcher {
     if (text.includes('<task-notification>')) {
       const id = text.match(/<task-id>([^<]+)/)?.[1], key = text.match(/<tool-use-id>([^<]+)/)?.[1];
       const status = text.match(/<status>([^<]+)/)?.[1] || 'completed';
-      if (key) { this.done.add(id); this.push({ k: 'task', key, task: id, status }, t); }
+      // Background commands report the same way; only agents have a metadata file.
+      const meta = key && /^[\w-]+$/.test(id || '') && this.metaOf(id);
+      if (meta) { this.done.add(id); this.push({ k: 'task', key, task: id, status, desc: meta.description, type: meta.agentType }, t); }
     }
     if (m.type === 'user' && Array.isArray(c)) for (const b of c) {
       const r = m.toolUseResult;
@@ -80,6 +82,9 @@ export class Watcher {
         this.push({ k: 'task', key: b.tool_use_id, task: r.agentId, status: 'completed', tokens: r.totalTokens, tools: r.totalToolUseCount, ms: r.totalDurationMs }, t);
       }
     }
+  }
+  metaOf(id) {
+    try { return JSON.parse(fs.readFileSync(path.join(this.file.slice(0, -6), 'subagents', `agent-${id}.meta.json`), 'utf8')); } catch { return null; }
   }
   scan() {
     const dir = path.join(this.file.slice(0, -6), 'subagents');
@@ -92,7 +97,7 @@ export class Watcher {
     fresh.sort((a, b) => b[0].mtimeMs - a[0].mtimeMs);
     for (const [st, n] of fresh.slice(0, MAX_AGENTS)) {
       const task = n.slice(6, -6), file = path.join(dir, n);
-      let meta = {}; try { meta = JSON.parse(fs.readFileSync(file.replace(/\.jsonl$/, '.meta.json'), 'utf8')); } catch {}
+      const meta = this.metaOf(task) || {};
       const key = meta.toolUseId || task;
       this.push({ k: 'task', key, task, status: this.done.has(task) ? 'completed' : 'running', desc: meta.description || task, type: meta.agentType, worktree: meta.worktreePath }, st.birthtimeMs || st.mtimeMs);
       this.agents.set(n, new Tail(file, AGENT_TAIL, m => this.record(m, key)));

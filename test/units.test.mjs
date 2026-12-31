@@ -52,4 +52,18 @@ test('changes cover commits, edits and new files since the base', async () => {
   assert.equal((await changes(os.tmpdir(), null)).repo, null);
   fs.rmSync(d, { recursive: true });
 });
+test('a terminal session is followed, with its agents and without its background commands', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-watch-')), main = path.join(d, 's.jsonl'), sub = path.join(d, 's/subagents'); fs.mkdirSync(sub, { recursive: true });
+  const rec = (type, content, extra = {}) => JSON.stringify({ type, timestamp: new Date().toISOString(), message: { role: type, content }, ...extra }) + '\n';
+  const done = (task, tool) => rec('user', `<task-notification>\n<task-id>${task}</task-id>\n<tool-use-id>${tool}</tool-use-id>\n<status>completed</status>\n</task-notification>`);
+  fs.writeFileSync(main, rec('user', 'hi') + rec('assistant', [{ type: 'tool_use', id: 'T1', name: 'Agent', input: { description: 'Look' } }]));
+  fs.writeFileSync(path.join(sub, 'agent-a1.meta.json'), JSON.stringify({ description: 'Look', toolUseId: 'T1' })); fs.writeFileSync(path.join(sub, 'agent-a1.jsonl'), rec('assistant', [{ type: 'text', text: 'looking' }], { isSidechain: true }));
+  const { Watcher } = await import('../src/watch.mjs'), got = [], w = new Watcher(main, e => got.push(e));
+  try {
+    assert.deepEqual(w.events.map(e => e.k).sort(), ['task', 'text', 'tool', 'user']); assert.equal(w.events.find(e => e.k === 'text').agent, 'T1');
+    const late = rec('assistant', [{ type: 'text', text: 'klar å' }]); fs.appendFileSync(main, late.slice(0, 40)); w.poll(); assert.equal(got.length, 0);
+    fs.appendFileSync(main, late.slice(40) + done('b77', 'T9') + done('a1', 'T1')); w.poll();
+    assert.deepEqual(got.map(e => [e.k, e.text || e.status]), [['text', 'klar å'], ['task', 'completed']]);
+  } finally { w.close(); fs.rmSync(d, { recursive: true }); }
+});
 test('a palette can only set colours', () => { const p = sanitize({ colors: { bg: 'url(x)', accent: '#ff0000' }, term: ['#111111', 'x'] }); assert.equal(p.colors.accent, '#ff0000'); assert.match(p.colors.bg, /^#/); assert.equal(p.term.length, 16); });
