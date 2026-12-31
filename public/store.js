@@ -122,7 +122,7 @@ async function sync() {
   if (s.font) document.documentElement.style.setProperty('--font', s.font);
 }
 export function start() {
-  let first = true;
+  let first = true, version;
   return new Promise(ready => {
     const es = new EventSource('/api/stream?window=' + windowId);
     es.onerror = () => { document.querySelector('#offline').hidden = false; };
@@ -130,11 +130,14 @@ export function start() {
       const o = JSON.parse(ev.data);
       switch (o.k) {
         case 'hello':
+          if (version && version !== o.version) return location.reload();
+          version = o.version;
           await sync(); document.querySelector('#offline').hidden = true;
           if (first) { first = false; ready(); } else { models.clear(); fire('reset'); }
           announce(); return;
         case 'thread': { const old = store.threads.get(o.meta.id); store.threads.set(o.meta.id, o.meta); fire('threads', [o.meta, old]); return; }
         case 'live': store.live = o.live; return fire('threads', []);
+        case 'moved': return fire('moved', o);
         case 'usage': store.usage = o.usage; return fire('usage');
         case 'palette': return applyPalette(o.palette);
         case 'ev': { const m = models.get(o.id); if (m) if (m.ready) m.apply(o.e); else m.queue.push(o.e); return; }

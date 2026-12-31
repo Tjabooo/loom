@@ -59,11 +59,13 @@ export function describe(file) {
   const d = { file, session: path.basename(file, '.jsonl'), size: st.size, at: st.mtimeMs, title: hit?.title || '', cwd: hit?.cwd || '', prompt: '' };
   for (const line of readTail(file, 96 << 10).text.split('\n')) {
     if (!line) continue;
-    if (!/"(ai-title|custom-title|last-prompt|agent-name)"|"cwd"/.test(line)) continue;
+    if (!/"(ai-title|custom-title|last-prompt|permission-mode)"|"cwd"|"model"/.test(line)) continue;
     let m; try { m = JSON.parse(line); } catch { continue; }
     if (m.type === 'custom-title') { d.title = m.customTitle; d.named = true; }
     else if (m.type === 'ai-title' && !d.named) d.title = m.aiTitle;
     else if (m.type === 'last-prompt') d.prompt = cleanPrompt(m.lastPrompt || '').slice(0, 160);
+    else if (m.type === 'permission-mode') d.mode = m.permissionMode;
+    if (m.type === 'assistant') d.model = m.message?.model?.match(/opus|sonnet|haiku|fable/)?.[0] || d.model;
     if (m.cwd) d.cwd = m.cwd;
   }
   facts.set(file, d);
@@ -89,6 +91,7 @@ export function recentSessions(accounts, limit = 80) {
 function alive(m) {
   try {
     const stat = fs.readFileSync(`/proc/${m.pid}/stat`, 'utf8');
+    if (/^[ZX]/.test(stat.slice(stat.lastIndexOf(')') + 2))) return false;
     return !m.procStart || stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] === String(m.procStart);
   } catch { return false; }
 }
@@ -142,7 +145,7 @@ export function runningAgents(file) {
 export const isFinal = m => m.type === 'assistant' && m.message?.stop_reason === 'end_turn';
 
 /** Sessions running right now anywhere on this machine: terminals, scripts, other apps. */
-export function liveSessions(accounts) {
+export function liveSessions(accounts, own = new Set()) {
   const all = [], seen = new Set();
   for (const a of accounts) for (const f of list(path.join(a.dir, 'sessions'))) {
     if (!f.endsWith('.json')) continue;
@@ -153,7 +156,7 @@ export function liveSessions(accounts) {
     seen.add(m.sessionId);
     // Unnamed sessions are called after their folder plus two random characters.
     const folder = path.basename(m.cwd || ''), name = m.name?.replace(/-[0-9a-f]{2}$/, '') === folder ? folder : m.name;
-    all.push({ session: m.sessionId, pid: m.pid, entry: m.entrypoint, repo: repoOf(m.cwd), account: a.id, cwd: m.cwd, busy: m.status === 'busy', title: d.title || name || d.prompt, at: d.at, started: m.startedAt || 0, tasks: runningAgents(file) });
+    all.push({ session: m.sessionId, pid: m.pid, entry: own.has(m.sessionId) ? 'cli' : m.entrypoint, repo: repoOf(m.cwd), account: a.id, cwd: m.cwd, busy: m.status === 'busy', title: d.title || name || d.prompt, at: d.at, started: m.startedAt || 0, tasks: runningAgents(file) });
   }
-  return all.map(s => { const { pid, entry, repo, ...rest } = s; return { ...rest, parent: starterOf(s, all), repo: repo?.root || null, linked: !!repo?.linked, unattended: entry !== 'cli' }; });
+  return all.map(s => { const { entry, repo, ...rest } = s; return { ...rest, parent: starterOf(s, all), repo: repo?.root || null, linked: !!repo?.linked, unattended: entry !== 'cli' }; });
 }

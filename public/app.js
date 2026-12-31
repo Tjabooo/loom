@@ -101,7 +101,7 @@ function thread(id, given) {
   const tabs = h('div.tabs', { role: 'group', 'aria-label': 'View' }, ...[['thread', 'Thread', 'Alt+1'], ['agents', 'Agents', 'Alt+2'], ['changes', 'Changes', 'Alt+3']].map(([v, l, k]) => h('button', { type: 'button', 'data-v': v, title: k, onclick: () => show(v) }, l)));
   let foot;
   if (id.startsWith('w:')) {
-    foot = h('div.elsewhere', null, h('p'), h('button.go', { type: 'button', onclick: e => { e.target.disabled = true; const s = m.meta; attempt(api('threads', { resume: s.session || id.slice(2), cwd: s.cwd, title: s.title, account: s.account }).then(t => { store.threads.set(t.id, t); open(t.id); }).finally(() => { e.target.disabled = false; })); } }));
+    foot = h('div.elsewhere');
   } else {
     foot = new Composer({
       key: id, cwd: () => m.meta.cwd, get: () => m.meta,
@@ -113,17 +113,38 @@ function thread(id, given) {
   const refresh = () => {
     const t = m.meta; if (!t) return;
     title.textContent = t.title || 'New thread'; document.title = `${t.state === 'waiting' ? '(!) ' : ''}${t.title || 'loom'}`;
-    where.textContent = [tilde(t.project || t.cwd), t.worktree ? 'own copy' : '', t.elsewhere ? (t.ended ? 'ended' : 'in a terminal') : ''].filter(Boolean).join(' · ');
-    if (foot instanceof Composer) foot.draw(); else { $('p', foot).textContent = t.ended ? 'This session has ended.' : 'Following a session that runs in a terminal.'; $('button', foot).textContent = t.ended ? 'Continue it here' : 'Branch off here'; }
+    where.textContent = [tilde(t.project || t.cwd), t.worktree ? 'own copy' : '', t.copyOf ? 'a copy' : '', t.elsewhere ? (t.ended ? 'ended' : 'in a terminal') : ''].filter(Boolean).join(' · ');
+    if (foot instanceof Composer) foot.draw(); else terminalFoot(foot, t, id.slice(2));
     feed.drawLive(); agents.draw();
   };
   const off = m.subscribe((w, e) => { if (w === 'reset' || (w === 'event' && (e.k === 'ask' || e.k === 'asked'))) drawAsks(); });
   title.ondblclick = () => !id.startsWith('w:') && threadMenu(title, m.meta);
-  main.append(h('header.bar', null, h('div.names', null, title, where), tabs), feed.el, asks, foot.el || foot);
+  const source = m.meta?.copyOf && store.live.some(s => s.session === m.meta.copyOf) ? h('button.quietly', { type: 'button', onclick: () => open('w:' + m.meta.copyOf) }, 'Go to the live one') : null;
+  main.append(h('header.bar', null, h('div.names', null, title, where), source, tabs), feed.el, asks, foot.el || foot);
   const cut = h('div.split.across', { 'data-split': 'agents', role: 'separator', 'aria-label': 'Resize sub agents' });
   dock.append(agents.el, cut, changes.el);
   drawAsks(); refresh(); foot.focus?.();
   view = { refresh, composer: foot instanceof Composer ? foot : null, close() { off(); feed.close(); agents.close(); changes.close(); } };
+}
+
+// Under a session that runs in a terminal: follow it, move it here, or copy it.
+function terminalFoot(foot, t, session) {
+  const working = t.busy || t.tasks?.length, key = [t.ended, working, t.moving].join();
+  if (foot.dataset.key === key) return; foot.dataset.key = key;
+  const act = (label, about, run, main) => h(main ? 'button.go' : 'button.quietly', { type: 'button', title: about, onclick: e => { const b = e.currentTarget; b.disabled = true; attempt(Promise.resolve(run()).finally(() => { b.disabled = false; })); } }, label);
+  const now = () => api('move', { session }).then(arrive);
+  const copy = act('Make a copy', 'Starts a second conversation from here. The terminal keeps the original.', () => api('threads', { resume: session, cwd: t.cwd, title: t.title, account: t.account }).then(x => { store.threads.set(x.id, x); open(x.id); }));
+  if (t.ended) return foot.replaceChildren(h('p', null, 'This session has ended.'), act('Continue it here', 'Goes on with the same conversation', now, true));
+  if (t.moving) return foot.replaceChildren(h('p', null, 'Moves here as soon as it finishes what it is doing.'), act('Move now', 'Cuts off the step it is on', now), act('Cancel', 'Leave it in the terminal', () => api('move', { session, cancel: true })));
+  foot.replaceChildren(h('p', null, 'Live from the terminal. To write to it from here, move it.'), copy,
+    ...(working ? [act('Move now', 'Cuts off the step it is on, and any sub agents inside it', now), act('Move when it\u2019s done', 'Waits for it to finish, then ends it in the terminal and goes on here', () => api('move', { session, wait: true }), true)]
+      : [act('Move to loom', 'Ends it in the terminal and goes on here with the same conversation', now, true)]));
+}
+function arrive(t) {
+  store.threads.set(t.id, t);
+  // Commands it was waiting for ended with the terminal, and only a message wakes it up to start them again.
+  localStorage['draft:' + t.id] = JSON.stringify({ text: 'You were just moved from the terminal to loom. Same conversation, but background commands and waits you had running stopped with the terminal. Check what is still running and start the waits you need again.', images: [] });
+  open(t.id);
 }
 
 // ---- new thread ----
@@ -209,6 +230,7 @@ let railTimer;
 const railSoon = () => { railTimer ||= setTimeout(() => { railTimer = 0; drawRail(); }, 60); };
 on('threads', ([t]) => { if (t && t.id === store.open) localStorage['seen:' + t.id] = Date.now(); railSoon(); if (store.view !== 'wall' && store.open) view?.refresh?.(); });
 on('usage', () => { railSoon(); view?.composer?.draw(); });
+on('moved', o => { if (o.error) return toast(o.error, true); if (store.open === 'w:' + o.session) arrive(o.meta); else { const was = store.open, v = store.view; arrive(o.meta); if (v === 'wall') show('wall'); else open(was); toast(`${o.meta.title} moved to loom`); } });
 on('reset', () => { if (store.view === 'wall') show('wall'); else open(store.open); });
 setInterval(drawRail, 60000);
 

@@ -58,6 +58,20 @@ test('a server restart does not touch running agents', async () => {
   server.kill('SIGKILL'); await new Promise(r => server.once('exit', r)); await boot(); await idle(t.id);
   const ev = await events(t.id); assert.equal(ev.filter(e => e.agent).length, 6); assert.equal(ev.some(e => e.k === 'note'), false);
 });
+test('a terminal session moves here: same conversation, terminal ended, unused copy put away', async () => {
+  const session = 'cafe0001-0000-4000-8000-000000000001', acc = path.join(tmp, 'one'), proj = path.join(acc, 'projects/x'); fs.mkdirSync(proj, { recursive: true }); fs.mkdirSync(path.join(acc, 'sessions'), { recursive: true });
+  const line = o => JSON.stringify({ timestamp: new Date().toISOString(), cwd: repo, ...o }) + '\n';
+  fs.writeFileSync(path.join(proj, session + '.jsonl'), line({ type: 'user', message: { role: 'user', content: 'from the terminal' } }) + line({ type: 'assistant', message: { model: 'claude-haiku-5-5', content: [{ type: 'text', text: 'hi' }] } }) + line({ type: 'permission-mode', permissionMode: 'plan' }));
+  const term = spawn('sleep', ['30']), over = new Promise(r => term.once('exit', (c, sig) => r(sig))), reg = busy => fs.writeFileSync(path.join(acc, 'sessions/1.json'), JSON.stringify({ pid: term.pid, sessionId: session, cwd: repo, entrypoint: 'cli', status: busy ? 'busy' : 'idle', startedAt: 1 }));
+  reg(true); await until(async () => (await api('state')).live.some(s => s.session === session), 'the terminal session');
+  const copy = await api('threads', { resume: session, cwd: repo }); assert.equal(copy.fork, true);
+  await api('move', { session, wait: true }); await new Promise(r => setTimeout(r, 2500)); assert.equal(term.exitCode ?? term.signalCode, null, 'still working, so left alone');
+  reg(false); assert.equal(await over, 'SIGTERM');
+  const { meta } = await until(() => seen.find(x => x.k === 'moved' && x.session === session), 'the move');
+  assert.deepEqual([meta.session, meta.fork, meta.model, meta.mode], [session, undefined, 'haiku', 'plan']); assert.equal((await api('state')).threads.find(t => t.id === copy.id).archived, true);
+  await api('command', { id: meta.id, command: { c: 'send', text: 'go on' } }); await idle(meta.id); const ev = await events(meta.id);
+  assert.equal(ev[0].text, 'from the terminal'); assert.ok(ev.some(e => e.k === 'text' && e.text.includes('go on')));
+});
 test('a palette change reaches the window', async () => {
   fs.writeFileSync(path.join(tmp, 'palette.json'), JSON.stringify({ id: 'x', name: 'X', colors: { accent: '#123456' } })); await until(() => seen.find(x => x.k === 'palette' && x.palette.colors.accent === '#123456'), 'palette');
 });

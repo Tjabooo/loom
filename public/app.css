@@ -145,7 +145,7 @@ i.c, i.s, i.n, i.k, i.f, i.t { font-style: normal; } i.c { color: var(--dim); fo
 .suggest span, .menu span { white-space: nowrap; } .suggest small, .menu small { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .menu .on span { color: var(--accent); font-weight: 600; }
 .menu { position: fixed; z-index: 30; min-width: 190px; max-width: 460px; } .menu .items { max-height: 50vh; overflow-y: auto; } .menu hr { border: 0; border-top: var(--hair); margin: 5px; } .menu .none { padding: 8px; color: var(--quiet); }
 .menu input { width: 100%; background: none; border: 0; padding: 8px 9px 10px; } .menu.centre { left: 50%; top: 16vh; transform: translateX(-50%); width: 560px; max-width: 90vw; }
-.elsewhere { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-top: var(--hair); color: var(--quiet); } .elsewhere p { flex: 1; }
+.elsewhere { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 20px; border-top: var(--hair); color: var(--quiet); } .elsewhere p { flex: 1 1 24ch; }
 
 /* sub agents + changes */
 #dock { background: var(--bg); border-left: var(--hair); display: flex; flex-direction: column; min-width: 0; min-height: 0; }

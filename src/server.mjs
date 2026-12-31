@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { dirs, ensureDirs, lineReader, loadConfig, readJson, token, writeJson, expand } from './config.mjs';
 import { TYPES, mimeOf, readBlob, saveBlob } from './blobs.mjs';
-import { findTranscript, liveSessions, recentSessions } from './sessions.mjs';
+import { describe, findTranscript, liveSessions, recentSessions } from './sessions.mjs';
 import { Watcher, importTail } from './watch.mjs';
 import { changes, git, listFiles, repoOf } from './git.mjs';
 import { followPalette, setTheme, themes } from './palette.mjs';
@@ -18,6 +18,9 @@ process.umask(0o077);
 ensureDirs();
 const cfg = loadConfig(), TOKEN = token();
 const here = path.dirname(new URL(import.meta.url).pathname), pub = path.join(here, '../public');
+
+// Changes when the window's own files change, so an open window knows it is out of date.
+const VERSION = crypto.createHash('sha1').update(fs.readdirSync(pub).sort().map(f => fs.readFileSync(path.join(pub, f), 'utf8')).join()).digest('hex').slice(0, 12);
 
 // ---- windows ----
 const windows = new Map(); // id -> { res, watching:Set, seen }
@@ -103,7 +106,8 @@ async function createThread(b) {
     // Still running elsewhere: branch off instead of having two processes write one transcript.
     if (live.some(s => s.session === b.resume)) meta.fork = true;
     events = importTail(file, saveBlob);
-    events.push({ i: events.length + 1, t: Date.now(), k: 'note', text: meta.fork ? 'Branched off a session that is still running elsewhere' : 'Picked up here' });
+    events.push({ i: events.length + 1, t: Date.now(), k: 'note', text: b.note || (meta.fork ? 'This is a copy. The original keeps running in its terminal, and what happens there does not show up here.' : 'Picked up here') });
+    if (meta.fork) meta.copyOf = b.resume;
   }
   if (b.worktree) {
     const root = await repoOf(cwd);
@@ -136,10 +140,47 @@ function page(all, before, limit) {
 // ---- sessions that run elsewhere ----
 let live = [], liveKey = '';
 const watchers = new Map();
+const moves = new Map(); // session -> what the window asked for, until the session is done with its turn
+// A sleeping loom thread has no process, but it still leads the agents in its repository.
+const leadOf = root => [...threads.values()].map(t => t.meta).filter(m => m.cwd === root && !m.archived && !m.fork).sort((a, b) => b.updated - a.updated)[0]?.id || null;
+
+/** Ends a session that runs in a terminal and goes on with the same conversation here. */
+async function move(session) {
+  refreshLive();
+  const s = live.find(x => x.session === session);
+  if (s) {
+    // A process that ended but was not collected by its shell yet (state Z) is gone too.
+    const gone = () => { try { const x = fs.readFileSync(`/proc/${s.pid}/stat`, 'utf8'); return /^[ZX]/.test(x.slice(x.lastIndexOf(')') + 2)); } catch { return true; } };
+    // Asked nicely, so Claude Code can finish writing its transcript. Never forced.
+    try { process.kill(s.pid, 'SIGTERM'); } catch {}
+    for (let i = 0; i < 100 && !gone(); i++) await new Promise(r => setTimeout(r, 100));
+    if (!gone()) throw new Error('the terminal session did not stop; close it there and try again');
+    refreshLive();
+  }
+  const f = findTranscript(session, cfg.accounts), d = f && describe(f);
+  if (!d) throw new Error('that session has no transcript here');
+  const t = await createThread({ resume: session, cwd: s?.cwd || d.cwd, title: s?.title || d.title, account: s?.account, model: d.model, mode: ['auto', 'default', 'acceptEdits', 'plan'].includes(d.mode) ? d.mode : undefined, note: 'Moved here from the terminal' });
+  // Copies of it that were never used would only be in the way.
+  for (const c of threads.values()) if (c !== t && c.meta.fork && c.meta.session === session && !c.sock) { c.meta.archived = true; saveMeta(c); broadcast({ k: 'thread', meta: c.meta }); }
+  refreshLive();
+  return t.meta;
+}
+const working = s => s.busy || s.tasks.length > 0;
+setInterval(async () => {
+  for (const session of [...moves.keys()]) {
+    refreshLive();
+    const s = live.find(x => x.session === session);
+    if (s && working(s)) { moves.set(session, 0); continue; }
+    // Quiet twice in a row: between two steps a session can look idle for a moment.
+    if (moves.get(session) < 2) { moves.set(session, moves.get(session) + 1); continue; }
+    moves.delete(session);
+    try { broadcast({ k: 'moved', session, meta: await move(session) }); } catch (e) { broadcast({ k: 'moved', session, error: e.message }); }
+  }
+}, 1500);
 function refreshLive() {
   const own = new Map([...threads.values()].filter(t => t.sock).map(t => [t.meta.session, t.meta.id]));
-  live = liveSessions(cfg.accounts).filter(s => !own.has(s.session)).map(s => ({ ...s, parent: s.parent && (own.get(s.parent) || 'w:' + s.parent) }));
-  const key = JSON.stringify(live.map(s => [s.session, s.busy, s.title, s.parent, s.tasks]));
+  live = liveSessions(cfg.accounts, own).filter(s => !own.has(s.session)).map(s => ({ ...s, moving: moves.has(s.session), parent: s.parent ? own.get(s.parent) || 'w:' + s.parent : s.linked && s.unattended ? leadOf(s.repo) : null }));
+  const key = JSON.stringify(live.map(s => [s.session, s.busy, s.title, s.parent, s.tasks, s.moving]));
   if (key !== liveKey) { liveKey = key; broadcast({ k: 'live', live }); }
 }
 setInterval(() => { if (windows.size) refreshLive(); }, 2500);
@@ -206,6 +247,14 @@ const api = {
     const w = windows.get(b.window);
     if (w) { w.watching = new Set(b.watching || []); w.open = b.open; w.focus = !!b.focus; }
     return {};
+  },
+  'POST /api/move': async ({ b }) => {
+    const session = String(b.session);
+    if (!/^[\w-]+$/.test(session)) fail(400, 'bad session id');
+    if (b.cancel) { moves.delete(session); refreshLive(); return {}; }
+    if (b.wait) { moves.set(session, 0); refreshLive(); return {}; }
+    moves.delete(session);
+    return move(session);
   },
   'POST /api/image': async ({ b }) => {
     if (!TYPES[b.type]) fail(415, 'PNG, JPEG, WebP and GIF images work; this one does not');
@@ -292,7 +341,7 @@ async function handle(req, res) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
     const w = { res, watching: new Set(), open: null, focus: true };
     windows.set(id, w);
-    sendTo(w, { k: 'hello' });
+    sendTo(w, { k: 'hello', version: VERSION });
     const beat = setInterval(() => res.write(': \n\n'), 20000);
     req.on('close', () => { clearInterval(beat); if (windows.get(id) === w) windows.delete(id); });
     return;

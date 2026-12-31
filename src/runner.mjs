@@ -39,7 +39,7 @@ function patch(p) {
 }
 const flushMeta = () => { clearTimeout(metaTimer); writeJson(metaFile, meta); };
 
-let child = null, generation = 0, stopping = false, turnActive = false, lastActive = Date.now(), limitHit = null, interrupted = false;
+let child = null, generation = 0, stopping = false, turnActive = false, lastActive = Date.now(), limitHit = null, interrupted = false, background = 0;
 const names = new Map();         // task id -> description
 const tasks = new Map();         // task id -> tool use id
 const asks = new Map();          // request id -> request
@@ -92,7 +92,7 @@ function start() {
   });
 }
 function dropWork() {
-  turnActive = false;
+  turnActive = false; background = 0;
   for (const [task, key] of tasks) emit({ k: 'task', key, task, status: 'stopped' });
   tasks.clear();
   for (const rid of asks.keys()) emit({ k: 'asked', id: rid, how: 'gone' });
@@ -213,6 +213,8 @@ function onSystem(m) {
       }, 1500);
       return refreshState();
     }
+    // Background commands count too: they end with this process, and the thread may be waiting for one.
+    case 'background_tasks_changed': background = (m.tasks || []).length; lastActive = Date.now(); return;
     case 'task_progress':
       if (!tasks.has(m.task_id)) return;
       return broadcast({ p: { key: tasks.get(m.task_id), last: m.summary || m.description, tokens: m.usage?.total_tokens, tools: m.usage?.tool_uses } });
@@ -297,7 +299,7 @@ function shutdown() {
 process.on('SIGTERM', async () => { stopping = true; await stop(); shutdown(); });
 
 setInterval(() => {
-  const busy = turnActive || tasks.size || asks.size;
+  const busy = turnActive || tasks.size || asks.size || background;
   if (!busy && Date.now() - lastActive > cfg.idleMinutes * 60000) { stopping = true; stop().then(shutdown); }
 }, 30000);
 
