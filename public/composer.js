@@ -1,5 +1,5 @@
 // Where you write: text, images, slash commands, @files, and the settings for the thread.
-import { h, api, attempt, menu, toast, picture, base, count, clock, tilde } from './util.js';
+import { h, api, attempt, menu, toast, picture, base, count, tilde, left, percent, windowNow } from './util.js';
 import { command, isEditTool, store } from './store.js';
 import { diffHtml, hunksOf, langOf, prose } from './code.js';
 
@@ -49,8 +49,8 @@ export class Composer {
     const efforts = model?.effort?.length ? model.effort : EFFORT;
     this.opts.replaceChildren(...[
       store.accounts.length > 1 && chip(acc?.label || s.account, 'Account', () => store.accounts.map(a => {
-        const u = store.usage[a.id];
-        return { label: a.label, on: a.id === s.account, about: !u ? '' : !u.plan ? 'not signed in' : `${Math.round(u.five?.used ?? 0)}% of 5 h, ${Math.round(u.week?.used ?? 0)}% of week${u.five?.used >= 98 && u.five.resets ? `, back ${clock(u.five.resets)}` : ''}`, run: () => this.set('account', a.id) };
+        const u = store.usage[a.id], say = (w, name) => (w ? `${name} ${percent(w.used)}${w.resets ? `, ${left(w.resets)} left` : ''}` : '');
+        return { label: a.label, on: a.id === s.account, about: !u ? '' : !u.plan ? 'not signed in' : [say(windowNow(u.five), '5 h'), say(windowNow(u.week), 'week')].filter(Boolean).join(' · '), run: () => this.set('account', a.id) };
       })),
       chip(model?.name || s.model, 'Model', () => (store.models.length ? store.models : MODELS).map(m => ({ label: m.name, about: m.about, on: m.id === s.model, run: () => this.set('model', m.id) }))),
       chip(s.effort || 'effort', 'Effort', () => efforts.map(e => ({ label: e, on: e === s.effort, run: () => this.set('effort', e) }))),

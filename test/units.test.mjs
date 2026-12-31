@@ -73,13 +73,33 @@ test('sessions know who started them: by process, and by worktree when the proce
   // A process whose parent is not one of the sessions, like one started through systemd.
   const cut = +execFileSync('sh', ['-c', 'setsid sleep 20 >/dev/null 2>&1 & echo $!']).toString(); 
   const add = (id, pid, cwd, entrypoint, startedAt) => { fs.mkdirSync(path.join(acc, 'projects/p'), { recursive: true }); fs.writeFileSync(path.join(acc, 'projects/p', id + '.jsonl'), JSON.stringify({ type: 'user', cwd, message: {} }) + '\n'); fs.writeFileSync(path.join(acc, 'sessions', id + '.json'), JSON.stringify({ pid, sessionId: id, cwd, entrypoint, startedAt, status: 'busy', name: path.basename(cwd) + '-3f' })); };
-  add('old', 1, repo, 'cli', 1); add('lead', process.pid, repo, 'cli', 5); add('byproc', kid.pid, d, 'sdk-cli', 6); add('bytree', cut, wt, 'sdk-cli', 7);
+  add('old', 1, repo, 'cli', 1); add('lead', process.pid, repo, 'cli', 5); add('byproc', kid.pid, d, 'sdk-cli', 6); const start = Date.now() + 60000; add('bytree', cut, wt, 'sdk-cli', start);
+  const says = (id, at, command, type = 'tool_use') => fs.appendFileSync(path.join(acc, 'projects/p', id + '.jsonl'), JSON.stringify({ type: 'assistant', timestamp: new Date(at).toISOString(), message: { content: [{ type, input: { command }, text: command }] } }) + '\n');
   const sub = path.join(acc, 'projects/p/lead/subagents'); fs.mkdirSync(sub, { recursive: true });
   for (const [n, stop] of [['a1', 'tool_use'], ['a2', 'end_turn']]) { fs.writeFileSync(path.join(sub, `agent-${n}.jsonl`), JSON.stringify({ type: 'assistant', message: { content: [], stop_reason: stop } }) + '\n'); fs.writeFileSync(path.join(sub, `agent-${n}.meta.json`), JSON.stringify({ description: n, toolUseId: 't' + n })); }
   const { liveSessions } = await import('../src/sessions.mjs');
   try {
     const by = Object.fromEntries(liveSessions([{ id: 'x', dir: acc }]).map(s => [s.session, s]));
     assert.deepEqual([by.lead.parent, by.old.parent, by.byproc.parent, by.bytree.parent, by.bytree.title], [null, null, 'lead', 'lead', 'fix']); assert.deepEqual(by.lead.tasks, [{ key: 'ta1', desc: 'a1' }]);
+    // What was run decides over who is newest; talk, longer names and anything after the start do not count.
+    const parent = (n, resting) => { add('bytree', cut, wt, 'sdk-cli', start + n); return liveSessions([{ id: 'x', dir: acc }], new Set(), resting).find(s => s.session === 'bytree').parent; };
+    says('old', start - 9000, 'agent.sh fix "go"'); says('lead', start - 5000, 'agent.sh fix-more'); says('lead', start - 4000, 'fix', 'text'); says('lead', start + 9000, 'ls agents/fix');
+    assert.equal(parent(1), 'old');
+    // A thread that is not running keeps its agents too.
+    fs.rmSync(path.join(acc, 'sessions/old.json')); assert.equal(parent(2, [{ session: 'old', cwd: repo, at: 1 }]), 'old');
+    // With nothing to go on, a conversation younger than the agent is never its starter.
+    add('bytree', cut, wt, 'sdk-cli', 7); assert.equal(liveSessions([{ id: 'x', dir: acc }]).find(s => s.session === 'bytree').parent, null);
   } finally { sleepers.forEach(p => p.kill()); process.kill(cut); fs.rmSync(d, { recursive: true }); }
 });
 test('a palette can only set colours', () => { const p = sanitize({ colors: { bg: 'url(x)', accent: '#ff0000' }, term: ['#111111', 'x'] }); assert.equal(p.colors.accent, '#ff0000'); assert.match(p.colors.bg, /^#/); assert.equal(p.term.length, 16); });
+
+test('usage: exact percentages, time left, and an empty window once it has reset', async () => {
+  const { left, percent, windowNow } = await import('../public/util.js');
+  const min = 60000, at = Date.now();
+  assert.equal(left(at + 125 * min), '2h 05m');
+  assert.equal(left(at + 34 * min), '34m');
+  assert.equal(left(at + (6 * 24 + 15) * 60 * min), '6d 15h');
+  assert.equal(percent(0.42 * 100), '42%'); assert.equal(percent(99.62), '99.6%');
+  assert.deepEqual(windowNow({ used: 80, resets: at - 1 }), { used: 0, resets: null });
+  assert.equal(windowNow(null), null);
+});

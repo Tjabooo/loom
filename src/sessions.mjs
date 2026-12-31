@@ -112,14 +112,41 @@ function repoOf(cwd) {
 }
 const parentPid = pid => { try { const s = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); return +s.slice(s.lastIndexOf(')') + 2).split(' ')[1]; } catch { return 0; } };
 
-// Who started a session: the Claude process above it, or, for an unattended session in a git worktree
-// (started through systemd, tmux and the like), the latest session sitting in that repository's main checkout.
-function starterOf(s, all) {
+/** When a transcript last had Claude run something that names `word`, looking no later than `before`. */
+export function lastNamed(file, word, before) {
+  let buf; try { buf = fs.readFileSync(file); } catch { return 0; }
+  const whole = new RegExp(`(?<![\\w-])${word.replace(/[^\w]/g, '\\$&')}(?![\w-])`);
+  for (let at = buf.lastIndexOf(word); at >= 0;) {
+    const from = buf.lastIndexOf(10, at) + 1, to = buf.indexOf(10, at);
+    try {
+      const m = JSON.parse(buf.toString('utf8', from, to < 0 ? buf.length : to)), t = Date.parse(m.timestamp);
+      if (m.type === 'assistant' && t <= before && m.message.content.some(c => c.type === 'tool_use' && whole.test(Object.values(c.input || {}).join('\n')))) return t;
+    } catch {}
+    if (!from) break;
+    at = buf.lastIndexOf(word, from - 1);
+  }
+  return 0;
+}
+const born = f => { try { return fs.statSync(f).birthtimeMs; } catch { return Infinity; } };
+
+// Who started a session: the Claude process above it. An unattended session in a git worktree may have been
+// started through systemd, tmux and the like, which cuts that link. Then it is the session in the repository's
+// main checkout that last named the worktree in a command before the start; failing that, the latest one that
+// already existed. A conversation opened later never takes over agents that were there before it.
+const starters = new Map();
+function starterOf(s, all, idle) {
   for (let p = parentPid(s.pid), n = 0; p > 1 && n < 30; p = parentPid(p), n++) { const up = all.find(x => x.pid === p && x !== s); if (up) return up.session; }
   if (s.entry === 'cli' || !s.repo?.linked) return null;
-  const leads = all.filter(x => x !== s && x.repo?.root === s.repo.root && !x.repo.linked);
-  const seated = leads.filter(x => x.entry === 'cli');
-  return (seated.length ? seated : leads).sort((a, b) => b.started - a.started)[0]?.session || null;
+  const leads = all.concat(idle.filter(x => !all.some(y => y.session === x.session))).filter(x => x !== s && x.file && x.repo?.root === s.repo.root && !x.repo.linked);
+  const key = `${s.session}|${s.started}`, among = leads.map(x => x.session).sort().join(), hit = starters.get(key);
+  if (hit?.among === among) return hit.is;
+  const word = path.basename(s.cwd);
+  const named = leads.map(x => ({ x, t: lastNamed(x.file, word, s.started), b: born(x.file) })).filter(l => l.t).sort((a, b) => b.t - a.t || a.b - b.b)[0];
+  const before = leads.filter(x => born(x.file) <= s.started), seated = before.filter(x => x.entry === 'cli');
+  const is = (named?.x || (seated.length ? seated : before).sort((a, b) => b.started - a.started)[0])?.session || null;
+  // A guess right after the start is not kept: the command may not have reached the transcript yet.
+  if (named || Date.now() - s.started > 60000) starters.set(key, { among, is });
+  return is;
 }
 
 const endings = new Map();
@@ -144,8 +171,9 @@ export function runningAgents(file) {
 }
 export const isFinal = m => m.type === 'assistant' && m.message?.stop_reason === 'end_turn';
 
-/** Sessions running right now anywhere on this machine: terminals, scripts, other apps. */
-export function liveSessions(accounts, own = new Set()) {
+/** Sessions running right now anywhere on this machine: terminals, scripts, other apps.
+ *  `own` has the sessions loom runs, `resting` its threads ({ session, cwd, at }) that may have started some of the others. */
+export function liveSessions(accounts, own = new Set(), resting = []) {
   const all = [], seen = new Set();
   for (const a of accounts) for (const f of list(path.join(a.dir, 'sessions'))) {
     if (!f.endsWith('.json')) continue;
@@ -156,7 +184,8 @@ export function liveSessions(accounts, own = new Set()) {
     seen.add(m.sessionId);
     // Unnamed sessions are called after their folder plus two random characters.
     const folder = path.basename(m.cwd || ''), name = m.name?.replace(/-[0-9a-f]{2}$/, '') === folder ? folder : m.name;
-    all.push({ session: m.sessionId, pid: m.pid, entry: own.has(m.sessionId) ? 'cli' : m.entrypoint, repo: repoOf(m.cwd), account: a.id, cwd: m.cwd, busy: m.status === 'busy', title: d.title || name || d.prompt, at: d.at, started: m.startedAt || 0, tasks: runningAgents(file) });
+    all.push({ session: m.sessionId, file, pid: m.pid, entry: own.has(m.sessionId) ? 'cli' : m.entrypoint, repo: repoOf(m.cwd), account: a.id, cwd: m.cwd, busy: m.status === 'busy', title: d.title || name || d.prompt, at: d.at, started: m.startedAt || 0, tasks: runningAgents(file) });
   }
-  return all.map(s => { const { entry, repo, ...rest } = s; return { ...rest, parent: starterOf(s, all), repo: repo?.root || null, linked: !!repo?.linked, unattended: entry !== 'cli' }; });
+  const idle = resting.map(t => ({ session: t.session, file: findTranscript(t.session, accounts), entry: 'cli', repo: repoOf(t.cwd), started: t.at || 0 }));
+  return all.map(s => { const { entry, repo, file, ...rest } = s; return { ...rest, parent: starterOf(s, all, idle), repo: repo?.root || null, linked: !!repo?.linked, unattended: entry !== 'cli' }; });
 }

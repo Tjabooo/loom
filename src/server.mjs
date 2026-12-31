@@ -141,8 +141,6 @@ function page(all, before, limit) {
 let live = [], liveKey = '';
 const watchers = new Map();
 const moves = new Map(); // session -> what the window asked for, until the session is done with its turn
-// A sleeping loom thread has no process, but it still leads the agents in its repository.
-const leadOf = root => [...threads.values()].map(t => t.meta).filter(m => m.cwd === root && !m.archived && !m.fork).sort((a, b) => b.updated - a.updated)[0]?.id || null;
 
 /** Ends a session that runs in a terminal and goes on with the same conversation here. */
 async function move(session) {
@@ -179,7 +177,11 @@ setInterval(async () => {
 }, 1500);
 function refreshLive() {
   const own = new Map([...threads.values()].filter(t => t.sock).map(t => [t.meta.session, t.meta.id]));
-  live = liveSessions(cfg.accounts, own).filter(s => !own.has(s.session)).map(s => ({ ...s, moving: moves.has(s.session), parent: s.parent ? own.get(s.parent) || 'w:' + s.parent : s.linked && s.unattended ? leadOf(s.repo) : null }));
+  // A sleeping loom thread has no process, but it still leads the agents in its repository.
+  const resting = [...threads.values()].map(t => t.meta).filter(m => m.session && !m.archived && !m.fork);
+  const all = liveSessions(cfg.accounts, own, resting), running = new Set(all.map(s => s.session));
+  const idOf = s => own.get(s) || (!running.has(s) && resting.find(m => m.session === s)?.id) || 'w:' + s;
+  live = all.filter(s => !own.has(s.session)).map(s => ({ ...s, moving: moves.has(s.session), parent: s.parent ? idOf(s.parent) : null }));
   const key = JSON.stringify(live.map(s => [s.session, s.busy, s.title, s.parent, s.tasks, s.moving]));
   if (key !== liveKey) { liveKey = key; broadcast({ k: 'live', live }); }
 }
@@ -204,7 +206,9 @@ setInterval(() => {
 const usage = {};
 let usageAt = 0;
 async function refreshUsage(force) {
-  if (Date.now() - usageAt < (force ? 15000 : 5 * 60000)) return;
+  // A window that has reset since it was read is worth asking about again straight away.
+  const now = Date.now(), stale = Object.values(usage).some(u => [u.five, u.week].some(w => w?.resets > u.at && w.resets < now));
+  if (now - usageAt < (force ? 15000 : stale ? 60000 : 5 * 60000)) return;
   usageAt = Date.now();
   await Promise.all(cfg.accounts.map(async a => { const u = await readUsage(cfg, a); if (u) usage[a.id] = u; }));
   broadcast({ k: 'usage', usage });

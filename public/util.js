@@ -35,6 +35,14 @@ export const ago = t => {
   return m < 1 ? 'now' : m < 60 ? `${Math.floor(m)}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
 };
 export const clock = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+// How long until a moment: 2h 05m, or 6d 15h when it is days away.
+export const left = t => {
+  const m = Math.max(1, Math.ceil((t - Date.now()) / 60000)), h = Math.floor(m / 60);
+  return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`;
+};
+export const percent = n => `${+n.toFixed(1)}%`;
+/** A usage window as it is right now: once its reset has passed it is empty until the next reading. */
+export const windowNow = w => (w?.resets && w.resets <= Date.now() ? { used: 0, resets: null } : w);
 let home = '';
 export const setHome = d => { home = d; };
 export const tilde = p => (home && p?.startsWith(home) ? '~' + p.slice(home.length) : p || '');

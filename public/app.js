@@ -1,4 +1,4 @@
-import { $, h, api, askText, attempt, menu, toast, ago, base, tilde, clock } from './util.js';
+import { $, h, api, askText, attempt, menu, toast, ago, base, tilde, clock, left, percent, windowNow } from './util.js';
 import { announce, childrenOf, command, model, on, reload, start, store } from './store.js';
 import { Feed } from './feed.js';
 import { Agents, Changes, Wall } from './panels.js';
@@ -62,13 +62,15 @@ function drawRail() {
   $('.threads', rail).scrollTop = scroll;
 }
 function meters() {
-  const bar = (w, name) => h('span.meter' + (w.used >= 90 ? '.high' : ''), { title: `${name}: ${Math.round(w.used)}% used${w.resets ? `, resets ${new Date(w.resets).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}` : ''}` }, h('i', { style: `width:${Math.min(100, w.used)}%` }));
+  const line = (w, name, about) => h('div.window' + (w.used >= 90 ? '.high' : ''), { title: `${about}: ${percent(w.used)} used${w.resets ? `, resets ${new Date(w.resets).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}` : ''}` },
+    h('small', null, name), h('span.meter', null, h('i', { style: `width:${Math.min(100, w.used)}%` })), h('b', null, percent(w.used)), h('small', null, w.resets ? left(w.resets) : ''));
   const rows = store.accounts.filter(a => store.usage[a.id]?.plan || store.usage[a.id]?.five).map(a => {
-    const u = store.usage[a.id];
-    return h('div.account', null, h('span', null, a.label), u.five ? bar(u.five, '5 hours') : null, u.week ? bar(u.week, 'Week') : null, h('small', null, u.five?.used >= 98 && u.five.resets ? clock(u.five.resets) : `${Math.round(u.five?.used ?? 0)}%`));
+    const u = store.usage[a.id], five = windowNow(u.five), week = windowNow(u.week);
+    return h('div.account', null, h('span', { title: `Read at ${clock(u.at)}` }, a.label), five ? line(five, '5 h', 'Five hours') : null, week ? line(week, 'week', 'This week') : null);
   });
-  return rows.length ? h('button.accounts', { type: 'button', title: 'Usage: 5 hours, then the week. Click to refresh.', onclick: () => attempt(api('usage', {}).then(u => { store.usage = u; drawRail(); })) }, rows) : h('span');
+  return rows.length ? h('button.accounts', { type: 'button', title: 'Used so far, and the time left until it resets. Click to refresh.', onclick: () => attempt(api('usage', {}).then(u => { store.usage = u; drawRail(); })) }, rows) : h('span');
 }
+setInterval(() => $('.accounts', rail)?.replaceWith(meters()), 30000); // the time left counts down
 
 // ---- views ----
 function clear() { view?.close(); view = null; main.replaceChildren(); dock.replaceChildren(); document.body.classList.remove('wallview', 'nodock', 'focus-agents', 'focus-changes'); }
