@@ -6,7 +6,7 @@ import { convert } from './convert.mjs';
 import { holdBlob } from './blobs.mjs';
 import { readTail } from './sessions.mjs';
 
-const MAIN_TAIL = 3 << 20, AGENT_TAIL = 512 << 10, AGENT_FRESH = 20 * 60000, MAX_AGENTS = 24, KEEP = 3000;
+const MAIN_TAIL = 3 << 20, AGENT_TAIL = 512 << 10, AGENT_FRESH = 20 * 60000, MAX_AGENTS = 24, KEEP = 3000, MAX_READ = 8 << 20;
 
 class Tail {
   constructor(file, bytes, onRecord) {
@@ -31,10 +31,11 @@ class Tail {
     const fd = fs.openSync(this.file, 'r');
     try {
       // Stop at the last complete line so a character split across two reads can't be mangled.
-      const buf = Buffer.alloc(Math.min(st.size - this.pos, 8 << 20));
+      const buf = Buffer.alloc(Math.min(st.size - this.pos, MAX_READ));
       const n = fs.readSync(fd, buf, 0, buf.length, this.pos);
       const end = buf.lastIndexOf(10, n - 1) + 1;
-      if (!end) { if (n === buf.length) this.pos += n; return; }
+      // No line end yet: wait for the rest, unless a single record is larger than we are willing to hold.
+      if (!end) { if (n === MAX_READ) this.pos += n; return; }
       this.pos += end;
       this.feed(buf.toString('utf8', 0, end));
     } finally { fs.closeSync(fd); }
