@@ -1,5 +1,6 @@
 // Where you write: text, images, slash commands, @files, and the settings for the thread.
 import { h, api, attempt, menu, toast, picture, base, count, tilde, left, percent, windowNow } from './util.js';
+import { addAccount } from './accounts.js';
 import { command, isEditTool, store } from './store.js';
 import { diffHtml, hunksOf, langOf, prose } from './code.js';
 
@@ -51,7 +52,7 @@ export class Composer {
       store.accounts.length > 1 && chip(acc?.label || s.account, 'Account', () => store.accounts.map(a => {
         const u = store.usage[a.id], say = (w, name) => (w ? `${name} ${percent(w.used)}${w.resets ? `, ${left(w.resets)} left` : ''}` : '');
         return { label: a.label, on: a.id === s.account, about: !u ? '' : !u.plan ? 'not signed in' : [say(windowNow(u.five), '5 h'), say(windowNow(u.week), 'week')].filter(Boolean).join(' · '), run: () => this.set('account', a.id) };
-      })),
+      }).concat('-', { label: 'Add an account', run: addAccount })),
       chip(model?.name || s.model, 'Model', () => (store.models.length ? store.models : MODELS).map(m => ({ label: m.name, about: m.about, on: m.id === s.model, run: () => this.set('model', m.id) }))),
       chip(s.effort || 'effort', 'Effort', () => efforts.map(e => ({ label: e, on: e === s.effort, run: () => this.set('effort', e) }))),
       chip(MODES.find(m => m.id === s.mode)?.label || s.mode, 'Permissions (Shift+Tab)', () => MODES.map(m => ({ label: m.label, about: m.about, on: m.id === s.mode, run: () => this.set('mode', m.id) }))),

@@ -57,6 +57,7 @@ export function loadConfig() {
     idleMinutes: user.idleMinutes ?? 45,
     notify: user.notify ?? true,
     browser: user.browser || '',
+    onAccountAdded: Array.isArray(user.onAccountAdded) ? user.onAccountAdded.map(x => expand(String(x))) : null,
   };
 }
 

@@ -277,6 +277,8 @@ async function onCommand(c) {
       return patch(p);
     }
     case 'account': {
+      // The account may have been added after this thread started.
+      if (!cfg.accounts.some(a => a.id === c.account)) cfg.accounts = loadConfig().accounts;
       const next = cfg.accounts.find(a => a.id === c.account);
       if (!next || next.id === meta.account) return;
       const before = meta.account;

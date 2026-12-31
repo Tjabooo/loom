@@ -138,6 +138,8 @@ export function start() {
         case 'thread': { const old = store.threads.get(o.meta.id); store.threads.set(o.meta.id, o.meta); fire('threads', [o.meta, old]); return; }
         case 'live': store.live = o.live; return fire('threads', []);
         case 'moved': return fire('moved', o);
+        case 'accounts': store.accounts = o.accounts; return fire('usage');
+        case 'signin': return fire('signin', o);
         case 'usage': store.usage = o.usage; return fire('usage');
         case 'palette': return applyPalette(o.palette);
         case 'ev': { const m = models.get(o.id); if (m) if (m.ready) m.apply(o.e); else m.queue.push(o.e); return; }

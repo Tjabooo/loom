@@ -1,7 +1,7 @@
 import test, { after, before } from 'node:test'; import assert from 'node:assert/strict';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawn, execFileSync } from 'node:child_process';
 const here = path.dirname(new URL(import.meta.url).pathname), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-t-')), port = 20000 + process.pid % 20000, url = `http://127.0.0.1:${port}`;
-const repo = path.join(tmp, 'repo'), env = { ...process.env, LOOM_PORT: port, LOOM_CONFIG_DIR: path.join(tmp, 'c'), LOOM_DATA_DIR: path.join(tmp, 'd'), LOOM_RUN_DIR: path.join(tmp, 'r'), LOOM_CLAUDE: path.join(here, 'fake-claude.mjs') };
+const repo = path.join(tmp, 'repo'), env = { ...process.env, HOME: tmp, LOOM_PORT: port, LOOM_CONFIG_DIR: path.join(tmp, 'c'), LOOM_DATA_DIR: path.join(tmp, 'd'), LOOM_RUN_DIR: path.join(tmp, 'r'), LOOM_CLAUDE: path.join(here, 'fake-claude.mjs') };
 let server, cookie, stream; const seen = [];
 const until = async (f, what) => { for (let i = 0; i < 400; i++) { const r = await f(); if (r) return r; await new Promise(x => setTimeout(x, 25)); } throw new Error('timed out: ' + what); };
 const call = (p, body, headers = {}) => fetch(url + p, { method: body ? 'POST' : 'GET', headers: { cookie, ...(body ? { origin: url, 'content-type': 'application/json' } : {}), ...headers }, body: body && JSON.stringify(body) });
@@ -71,6 +71,17 @@ test('a terminal session moves here: same conversation, terminal ended, unused c
   assert.deepEqual([meta.session, meta.fork, meta.model, meta.mode], [session, undefined, 'haiku', 'plan']); assert.equal((await api('state')).threads.find(t => t.id === copy.id).archived, true);
   await api('command', { id: meta.id, command: { c: 'send', text: 'go on' } }); await idle(meta.id); const ev = await events(meta.id);
   assert.equal(ev[0].text, 'from the terminal'); assert.ok(ev.some(e => e.k === 'text' && e.text.includes('go on')));
+});
+test('a new account: sign in, use it at once, and never the same one twice', async () => {
+  const signIn = async code => { const s = await api('signin', {}); seen.length = 0; await fetch(new URL(s.link).searchParams.get('redirect_uri') + '?code=' + code); return { ...s, end: await until(() => seen.find(x => x.k === 'signin' && x.state !== 'finishing'), 'the sign-in') }; };
+  const t = await api('threads', { cwd: repo, text: 'before' }); await idle(t.id);
+  const a = await signIn('anna'); assert.deepEqual([a.id, a.end.state, a.end.email], ['claude2', 'done', 'anna@example.com']);
+  assert.deepEqual((await api('state')).accounts.map(x => x.id), ['one', 'two', 'claude2']);
+  const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'c/config.json'))); assert.deepEqual(saved.accounts.at(-1), { id: 'claude2', dir: '~/.claude-2' }); assert.equal(saved.notify, false);
+  await api('command', { id: t.id, command: { c: 'account', account: 'claude2', go: true } }); await until(async () => (await events(t.id)).some(e => e.k === 'text' && e.text.includes('on .claude-2: Continue')), 'a running thread on the new account');
+  const b = await signIn('anna'); assert.equal(b.end.state, 'failed'); assert.match(b.end.error, /claude2 again/);
+  const c = await api('signin', {}); assert.equal(c.id, 'claude3'); await api('signin', { cancel: c.id });
+  assert.deepEqual(fs.readdirSync(tmp).filter(n => n.startsWith('.claude')), ['.claude-2']); assert.equal((await api('state')).accounts.length, 3);
 });
 test('a palette change reaches the window', async () => {
   fs.writeFileSync(path.join(tmp, 'palette.json'), JSON.stringify({ id: 'x', name: 'X', colors: { accent: '#123456' } })); await until(() => seen.find(x => x.k === 'palette' && x.palette.colors.accent === '#123456'), 'palette');

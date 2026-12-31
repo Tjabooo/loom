@@ -19,7 +19,8 @@ A desktop workspace for Claude Code: every sub agent side by side, code changes 
   live, move one into loom with the same conversation, or make a copy.
 - **Agents survive.** Every thread is its own process. Close the window or restart the server and they carry on.
 - **Several accounts.** The exact 5-hour and weekly usage of each one, and the time left until it resets, are always visible, and a thread that runs out can continue on another account
-  with the same conversation.
+  with the same conversation. **Add an account** signs in to another one in your browser and gives it the next free
+  folder (`~/.claude-2`, `~/.claude-3`…).
 - **Colours from your desktop.** loom follows the palette file of [pattern](https://github.com/Tjabooo/pattern) and
   recolours at once when the theme changes. `Ctrl+K` switches the theme for the whole desktop.
 - Permission requests with the actual diff or command, questions and plans as cards, slash commands, `@file`, separate
@@ -57,6 +58,7 @@ ties the service to a session target instead. Update with `git pull && ./install
 
 Everything has a default. To change something, copy [examples/config.json](examples/config.json) to
 `~/.config/loom/config.json` and restart the service. Accounts are found by themselves (`~/.claude`, `~/.claude-*`) unless you list them.
+`onAccountAdded` is a command to run after loom added one, as a list (`["~/bin/share-settings"]`); it gets `ACCOUNT_ID` and `ACCOUNT_DIR`.
 
 Without pattern, any program can write the palette file: JSON with `colors` (`bg`, `panel`, `raised`, `line`, `fg`,
 `subtext`, `dim`, `accent`, `accent2`, `alert`, `ok`, `info`, `warn`, …) and `term` (16 terminal colours).

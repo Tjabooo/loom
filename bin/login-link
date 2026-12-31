@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stands in for the browser while `claude auth login` runs, so loom gets the address and the user picks where to open it.
+printf '%s' "$1" > "$LOOM_LINK.part" && mv "$LOOM_LINK.part" "$LOOM_LINK"

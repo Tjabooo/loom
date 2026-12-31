@@ -3,6 +3,7 @@ import { announce, childrenOf, command, model, on, reload, start, store } from '
 import { Feed } from './feed.js';
 import { Agents, Changes, Wall } from './panels.js';
 import { Composer, askCard } from './composer.js';
+import { addAccount } from './accounts.js';
 
 const rail = $('#rail'), main = $('#main'), dock = $('#dock');
 let view = null; // what is on screen: { close(), refresh(), composer }
@@ -58,7 +59,7 @@ function drawRail() {
       ...[...groups].map(([dir, list]) => h('section', null, h('h3', { title: tilde(dir) }, base(tilde(dir))), list.slice(0, 30).map(t => branch(t, t.id)))),
       store.live.length ? h('section', null, h('h3', { title: 'Claude Code sessions running outside loom. You can follow them here.' }, 'In terminals'),
         outside()) : null),
-    meters());
+    meters(), h('button.addaccount', { type: 'button', title: 'Sign in to another Claude account', onclick: addAccount }, 'Add an account'));
   $('.threads', rail).scrollTop = scroll;
 }
 function meters() {
@@ -193,7 +194,7 @@ function fresh() {
 async function everything() {
   const list = await api('themes').catch(() => []);
   menu(null, [
-    { label: 'New thread', about: 'Ctrl+N', run: () => open(null) }, { label: 'Wall', about: 'Ctrl+E', run: () => show('wall') },
+    { label: 'New thread', about: 'Ctrl+N', run: () => open(null) }, { label: 'Wall', about: 'Ctrl+E', run: () => show('wall') }, { label: 'Add an account', about: 'Sign in to another Claude account', run: addAccount },
     ...[...store.threads.values()].filter(t => !t.archived).sort((a, b) => b.updated - a.updated).map(t => ({ label: t.title || 'New thread', about: base(tilde(t.project)), run: () => open(t.id) })),
     ...store.live.map(s => ({ label: s.title, about: 'in a terminal', run: () => open('w:' + s.session) })),
     ...list.map(t => ({ label: `Theme: ${t.name}`, about: t.about, on: false, run: () => { toast(`Switching the desktop to ${t.name}`); attempt(api('theme', { id: t.id })); } })),

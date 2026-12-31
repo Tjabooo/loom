@@ -2,6 +2,14 @@
 // Speaks enough of Claude Code's stream protocol to test loom without an account.
 import fs from 'node:fs'; import path from 'node:path'; import readline from 'node:readline';
 const arg = n => { const i = process.argv.indexOf(n); return i < 0 ? null : process.argv[i + 1]; };
+if (process.argv[2] === 'auth') {
+  const home = process.env.CLAUDE_CONFIG_DIR, file = path.join(home, '.claude.json'), who = () => { try { return JSON.parse(fs.readFileSync(file)).oauthAccount.accountUuid; } catch { return null; } };
+  if (process.argv[3] === 'status') { console.log(JSON.stringify({ loggedIn: !!who(), email: who() && who() + '@example.com', subscriptionType: 'pro' })); process.exit(who() ? 0 : 1); }
+  // Like the real one: the browser comes back to a port of ours when somebody has signed in.
+  const http = await import('node:http'), { spawn } = await import('node:child_process');
+  await new Promise(done => { const s = http.createServer((q, r) => { fs.writeFileSync(file, JSON.stringify({ oauthAccount: { accountUuid: new URL(q.url, 'http://x').searchParams.get('code'), organizationUuid: 'o' } })); r.end('ok', done); }).listen(0, '127.0.0.1', () => spawn(process.env.BROWSER, [`https://claude.com/cai/oauth/authorize?redirect_uri=${encodeURIComponent(`http://127.0.0.1:${s.address().port}/callback`)}`])); });
+  process.exit(0);
+}
 const session = arg('--resume') || arg('--session-id'), out = o => process.stdout.write(JSON.stringify({ session_id: session, ...o }) + '\n');
 const dir = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'));
 const wait = ms => new Promise(r => setTimeout(r, ms)), replies = new Map(); let ask = 0, stop = false;

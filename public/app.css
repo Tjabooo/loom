@@ -58,6 +58,10 @@ ins { color: var(--ok); text-decoration: none; } del { color: var(--alert); text
 .account { display: grid; gap: 1px; font-size: 11px; color: var(--subtext); } .account + .account { margin-top: 4px; }
 .window { display: grid; grid-template-columns: 28px 1fr 36px 48px; gap: 6px; align-items: center; }
 .window b { text-align: right; font-weight: 600; color: var(--fg); } .window small { white-space: nowrap; } .window small:last-child { text-align: right; }
+.addaccount { flex: none; padding: 6px 14px 8px; font-size: 11px; color: var(--quiet); border-top: var(--hair); } .addaccount:hover { color: var(--fg); background: var(--raised); }
+.accounts + .addaccount { border-top: 0; padding-top: 4px; }
+.signin { margin: auto; width: 500px; max-width: 92vw; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; padding: 18px; } .signin[open] { display: grid; gap: 12px; }
+.signin p { color: var(--subtext); } .signin .bad { color: var(--alert); } .signin .btns { display: flex; flex-wrap: wrap; gap: 6px; } .signin .btns :last-child { margin-left: auto; }
 .meter { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .meter i { display: block; height: 100%; background: var(--accent2); } .high .meter i { background: var(--alert); } .high b { color: var(--alert); }
 
