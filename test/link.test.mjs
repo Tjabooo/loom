@@ -49,7 +49,9 @@ test('a new thread can be started on the other machine', async () => {
   await assert.rejects(lap.api('threads', { machine: 'nowhere', cwd: '/' }), /no such machine/);
 });
 test('the other machine goes away and comes back', async () => {
-  await desk.stop(); await until(() => lap.seen.some(x => x.k === 'sync' && !x.on), 'noticing'); await assert.rejects(lap.api('command', { id: thread.id, command: { c: 'send', text: 'x' } }), /desk is not connected/);
+  const mirror = path.join(lap.dir, 'acc/projects/x'), from = path.join(desk.dir, 'acc/projects', desk.work.replace(/[^a-zA-Z0-9]/g, '-'), thread.id + '.jsonl'); fs.mkdirSync(mirror, { recursive: true }); fs.copyFileSync(from, path.join(mirror, thread.id + '.jsonl'));
+  const offered = async () => (await lap.api('recent')).some(s => s.session === thread.id); fs.appendFileSync(path.join(mirror, thread.id + '.jsonl'), JSON.stringify({ type: 'last-prompt', lastPrompt: 'in bed' }) + '\n'); assert.equal(await offered(), false, 'it is in the thread list');
+  await desk.stop(); await until(() => lap.seen.some(x => x.k === 'sync' && !x.on), 'noticing'); await assert.rejects(lap.api('command', { id: thread.id, command: { c: 'send', text: 'x' } }), /desk is not connected/); assert.equal(await offered(), true, 'the mirrored copy can be picked up here');
   assert.ok((await lap.api('state')).threads.some(t => t.id === thread.id)); lap.seen.length = 0;
   await desk.start(); await until(() => lap.seen.some(x => x.k === 'sync' && x.on), 'coming back'); assert.ok((await lap.events(thread.id)).length);
 });

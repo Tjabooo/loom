@@ -54,13 +54,13 @@ function drawRail() {
   for (const t of [...store.threads.values()].filter(t => !t.archived).sort((a, b) => b.updated - a.updated)) { const d = t.updated >= today ? 'Today' : t.updated >= yesterday ? 'Yesterday' : 'Earlier'; (groups.get(d) || groups.set(d, []).get(d)).push(t); }
   const away = store.machines.filter(m => !m.on).map(m => m.label);
   const busy = [...store.threads.values()].filter(t => t.state && t.state !== 'idle').length + store.live.filter(s => s.busy).length;
-  const scroll = $('.threads', rail)?.scrollTop || 0;
+  const scroll = $('.threads', rail)?.scrollTop || 0, others = outside();
   rail.replaceChildren(
     h('div.top', null, h('button.new', { type: 'button', title: 'Ctrl+N', onclick: () => open(null) }, 'New thread'), h('button.wallbtn' + (store.view === 'wall' ? '.on' : ''), { type: 'button', title: 'Everything running (Ctrl+E)', onclick: () => show('wall') }, busy ? `Wall ${busy}` : 'Wall')),
     h('div.threads', null,
       ...[...groups].map(([day, list]) => h('section', null, h('h3', null, day), list.slice(0, 60).map(t => branch(t, t.id)))),
-      store.live.length ? h('section', null, h('h3', { title: 'Claude Code sessions running outside loom. You can follow them here.' }, 'In terminals'),
-        outside()) : null,
+      others.length ? h('section', null, h('h3', { title: 'Claude Code sessions running outside loom. You can follow them here.' }, 'In terminals'),
+        others) : null,
       away.length ? h('p.away', { title: 'Its threads show up as soon as it can be reached' }, `${away.join(' and ')} ${away.length > 1 ? 'are' : 'is'} not connected`) : null),
     meters(), h('button.addaccount', { type: 'button', title: 'Sign in to another Claude account', onclick: addAccount }, 'Add an account'));
   $('.threads', rail).scrollTop = scroll;

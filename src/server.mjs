@@ -298,12 +298,14 @@ function markSeen(id) {
   seenTimer ||= setTimeout(() => { seenTimer = null; writeJson(seenFile, seen); }, 2000);
 }
 
-/** Folders worth starting in: where you worked before, and the repositories next to those. */
+/** Folders worth starting in: where you worked before, the repositories next to those, and the ones in a folder of your home such as ~/projects. */
 function projects() {
   const used = [...threads.values()].map(t => t.meta.project).concat(recentSessions(cfg.accounts, 40).map(s => s.cwd)), home = os.homedir(), found = new Map();
   const add = d => { if (found.has(d) || d === home || d.startsWith(dirs.worktrees + path.sep)) return; try { const g = path.join(d, '.git'); if (fs.statSync(g).isDirectory()) found.set(d, Math.max(...['index', 'HEAD', 'logs/HEAD'].map(f => { try { return fs.statSync(path.join(g, f)).mtimeMs; } catch { return 0; } }))); } catch {} };
   for (const d of new Set(used)) add(d);
   for (const up of new Set([...found.keys()].map(d => path.dirname(d)))) if (up !== home && up !== path.dirname(home) && up !== '/') try { for (const e of fs.readdirSync(up, { withFileTypes: true })) if (e.isDirectory()) add(path.join(up, e.name)); } catch {}
+  const dirsIn = d => { try { return fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory() && !e.name.startsWith('.')).map(e => path.join(d, e.name)); } catch { return []; } };
+  for (const d of dirsIn(home)) { add(d); for (const x of dirsIn(d).slice(0, 200)) add(x); }
   return [...found].sort((a, b) => b[1] - a[1]).slice(0, 12).map(x => x[0]);
 }
 
@@ -333,8 +335,10 @@ const api = {
   },
   'GET /api/recent': async ({ q }) => { refreshLive(); const l = new Set([...[...threads.values()].map(t => t.meta.session), ...live.map(s => s.session)]); const list = recentSessions(cfg.accounts).filter(s => !l.has(s.session));
     if (q.get('own')) return list;
+    // Transcripts may be mirrored between machines. While the other one is linked, its threads are in the list already; when it is not, the copy here can be picked up.
+    const theirs = new Set(links.filter(x => x.on).flatMap(x => [...[...x.threads.values()].map(t => t.session), ...x.live.map(s => s.session)]));
     const far = await Promise.all(links.filter(x => x.on).map(x => x.call('GET', '/api/recent?own=1').then(r => r.map(s => ({ ...s, machine: x.id })), () => []))), had = new Set(list.map(s => s.session));
-    return list.concat(far.flat().filter(s => !had.has(s.session) && had.add(s.session))).sort((a, b) => b.at - a.at); },
+    return list.concat(far.flat().filter(s => !had.has(s.session) && had.add(s.session))).filter(s => !theirs.has(s.session)).sort((a, b) => b.at - a.at); },
   'GET /api/projects': async () => projects(),
   'POST /api/seen': async ({ b }) => { threadOf(b.id); markSeen(b.id); return {}; },
   'GET /api/themes': async () => themes(),
