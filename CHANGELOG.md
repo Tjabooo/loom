@@ -17,6 +17,7 @@ All notable changes to this project are listed here ([Keep a Changelog](https://
 
 ### Fixed
 
+- A new account gets a name that is free on all your linked machines. Before, two machines could both call different accounts `claude4`.
 - Narrow windows, such as half a laptop screen, showed an empty page. They now keep the thread list and the conversation, and open agents or changes when you ask for them.
 - Agents started through systemd or tmux stay under the thread that started them, instead of moving to whichever thread in that repository was opened last.
 

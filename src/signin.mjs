@@ -9,11 +9,17 @@ const home = os.homedir(), helper = path.join(path.dirname(new URL(import.meta.u
 const LIMIT = 15 * 60000;
 let current = null; // { id, link, child, staging }
 
-/** The next free name in the row ~/.claude, ~/.claude-2, ~/.claude-3... */
-export function nextAccount(accounts) {
+/** Every account name in use here: the listed ones, and folders that are not listed (any more). */
+export function takenNames(accounts) {
+  const folders = fs.readdirSync(home).map(n => n.match(/^\.claude-(\d+)$/)).filter(Boolean).map(m => `claude${m[1]}`);
+  return [...new Set([...accounts.map(a => a.id), ...folders])];
+}
+/** The next free name in the row ~/.claude, ~/.claude-2, ~/.claude-3... `elsewhere` are the names your other machines use. */
+export function nextAccount(accounts, elsewhere = []) {
+  const taken = new Set([...takenNames(accounts), ...elsewhere]);
   for (let n = 2; ; n++) {
     const id = `claude${n}`, dir = path.join(home, `.claude-${n}`);
-    if (!fs.existsSync(dir) && !accounts.some(a => a.id === id || a.dir === dir)) return { id, label: id, dir };
+    if (!taken.has(id) && !accounts.some(a => a.dir === dir)) return { id, label: id, dir };
   }
 }
 const status = (cfg, account) => new Promise(res => execFile(cfg.claude, ['auth', 'status'], { env: claudeEnv(account), timeout: 20000 }, (e, out) => {
@@ -48,10 +54,10 @@ export function cancelSignin(id) {
 }
 
 /** Resolves with the name and the link; tell() gets { state: 'finishing' | 'done' | 'failed' } later. */
-export async function startSignin(cfg, tell) {
+export async function startSignin(cfg, tell, elsewhere) {
   if (current?.finishing) throw new Error('an account is just being added; wait a moment');
   cancelSignin();
-  const account = nextAccount(cfg.accounts), staging = `${account.dir}.signing-in`, file = path.join(dirs.run, 'login-link');
+  const account = nextAccount(cfg.accounts, elsewhere), staging = `${account.dir}.signing-in`, file = path.join(dirs.run, 'login-link');
   fs.rmSync(staging, { recursive: true, force: true }); fs.rmSync(file, { force: true });
   fs.mkdirSync(staging, { mode: 0o700 });
   // stdin stays open: at its end Claude Code would stop waiting for the browser.

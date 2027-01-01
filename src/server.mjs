@@ -13,7 +13,7 @@ import { Watcher, importTail } from './watch.mjs';
 import { changes, git, listFiles, repoOf } from './git.mjs';
 import { followPalette, setTheme, themes } from './palette.mjs';
 import { readUsage } from './usage.mjs';
-import { cancelSignin, openLink, startSignin } from './signin.mjs';
+import { cancelSignin, openLink, startSignin, takenNames } from './signin.mjs';
 import { Link } from './link.mjs';
 
 process.umask(0o077);
@@ -232,7 +232,7 @@ setInterval(() => { if (windows.size) refreshUsage(); }, 30000);
 // ---- accounts ----
 const accountList = () => cfg.accounts.map(({ id, label }) => ({ id, label }));
 function signinEvent(o) {
-  if (o.state === 'done') { broadcast({ k: 'accounts', accounts: accountList() }); usageAt = 0; refreshUsage(); }
+  if (o.state === 'done') { broadcast({ k: 'accounts', accounts: accountList(), names: takenNames(cfg.accounts) }); usageAt = 0; refreshUsage(); }
   broadcast({ k: 'signin', ...o });
 }
 process.on('exit', () => { cancelSignin(); for (const l of links) l.stop?.(); });
@@ -330,7 +330,7 @@ const api = {
     const own = q.get('own'), far = own ? [] : links;
     return { name: cfg.name, machines: own ? [] : machines(), seen: Object.assign({}, ...far.map(l => l.seen), seen),
       threads: [...threads.values()].map(t => t.meta).concat(far.flatMap(l => [...l.threads.values()].map(t => ({ ...t, machine: l.id })))), live: own ? live : allLive(), usage, palette: palette(), font: cfg.font, home: os.homedir(),
-      accounts: accountList(), defaults: cfg.defaults,
+      accounts: accountList(), names: takenNames(cfg.accounts), defaults: cfg.defaults,
       commands: readJson(path.join(dirs.data, 'commands.json'), []), models: readJson(path.join(dirs.data, 'models.json'), []) };
   },
   'GET /api/recent': async ({ q }) => { refreshLive(); const l = new Set([...[...threads.values()].map(t => t.meta.session), ...live.map(s => s.session)]); const list = recentSessions(cfg.accounts).filter(s => !l.has(s.session));
@@ -347,7 +347,7 @@ const api = {
   'POST /api/signin': async ({ b }) => {
     if (b.cancel) { cancelSignin(String(b.cancel)); return {}; }
     if (b.open) { await openLink(String(b.open), !!b.private); return {}; }
-    return startSignin(cfg, signinEvent);
+    return startSignin(cfg, signinEvent, links.flatMap(l => l.names));
   },
   'POST /api/window': async ({ b }) => {
     const w = windows.get(b.window);

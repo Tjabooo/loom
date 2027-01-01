@@ -4,7 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { dirs, lineReader } from './config.mjs';
+import { dirs, lineReader, readJson, writeJson } from './config.mjs';
 
 const SSH = process.env.LOOM_SSH || 'ssh';
 // No shared connection: closing it would take this link down with it.
@@ -17,6 +17,8 @@ export class Link {
     Object.assign(this, { id, label, ssh, loom, event, changed });
     this.on = false; this.wanted = false; this.window = crypto.randomUUID(); this.look = {};
     this.threads = new Map(); this.live = []; this.sessions = new Set(); this.facts = {}; this.seen = {};
+    // Account names in use there, kept on disk so that they also count while that machine is away.
+    this.namesFile = path.join(dirs.data, `names-${id}.json`); this.names = readJson(this.namesFile, []);
     setInterval(() => this.tell(), 30000).unref();
   }
   want(yes) {
@@ -71,17 +73,19 @@ export class Link {
   async take(o) {
     if (o.k === 'hello') {
       const { threads, live, palette, font, machines, seen, ...facts } = await this.call('GET', '/api/state?own=1');
-      this.threads = new Map(threads.map(t => [t.id, t])); this.facts = facts; this.seen = seen || {}; this.setLive(live);
+      this.threads = new Map(threads.map(t => [t.id, t])); this.facts = facts; this.seen = seen || {}; this.setLive(live); this.keepNames(facts);
       this.on = true; this.error = null; this.tell();
       return this.changed(this);
     }
     if (o.k === 'thread') this.threads.set(o.meta.id, o.meta);
     else if (o.k === 'live') this.setLive(o.live);
     else if (o.k === 'usage') this.facts.usage = o.usage;
-    else if (o.k === 'accounts') this.facts.accounts = o.accounts;
+    else if (o.k === 'accounts') { this.facts.accounts = o.accounts; this.keepNames(o); }
     else if (o.k === 'seen') this.seen[o.id] = o.at;
     this.event(this, o);
   }
+  // A machine with an older loom only tells its listed accounts.
+  keepNames({ names, accounts = [] }) { writeJson(this.namesFile, this.names = names || accounts.map(a => a.id)); }
   setLive(list) { this.live = list; for (const s of list) this.sessions.add(s.session); }
   has(id) { return id.startsWith('w:') ? this.sessions.has(id.slice(2)) : this.threads.has(id); }
   /** What our own windows look at, so that side keeps reading it and does not notify about it. */
