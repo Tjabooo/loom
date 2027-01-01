@@ -54,7 +54,7 @@ function drawRail() {
   for (const t of [...store.threads.values()].filter(t => !t.archived).sort((a, b) => b.updated - a.updated)) { const d = t.updated >= today ? 'Today' : t.updated >= yesterday ? 'Yesterday' : 'Earlier'; (groups.get(d) || groups.set(d, []).get(d)).push(t); }
   const away = store.machines.filter(m => !m.on).map(m => m.label);
   const busy = [...store.threads.values()].filter(t => t.state && t.state !== 'idle').length + store.live.filter(s => s.busy).length;
-  const scroll = $('.threads', rail)?.scrollTop || 0, others = outside();
+  const scroll = $('.threads', rail)?.scrollTop || 0, accountsScroll = $('.accounts', rail)?.scrollTop || 0, others = outside();
   rail.replaceChildren(
     h('div.top', null, h('button.new', { type: 'button', title: 'Ctrl+N', onclick: () => open(null) }, 'New thread'), h('button.wallbtn' + (store.view === 'wall' ? '.on' : ''), { type: 'button', title: 'Everything running (Ctrl+E)', onclick: () => show('wall') }, busy ? `Wall ${busy}` : 'Wall')),
     h('div.threads', null,
@@ -64,6 +64,7 @@ function drawRail() {
       away.length ? h('p.away', { title: 'Its threads show up as soon as it can be reached' }, `${away.join(' and ')} ${away.length > 1 ? 'are' : 'is'} not connected`) : null),
     meters(), h('button.addaccount', { type: 'button', title: 'Sign in to another Claude account', onclick: addAccount }, 'Add an account'));
   $('.threads', rail).scrollTop = scroll;
+  const list = $('.accounts', rail); if (list) list.scrollTop = accountsScroll;
 }
 function meters() {
   const line = (w, name, about) => h('div.window' + (w.used >= 90 ? '.high' : ''), { title: `${about}: ${percent(w.used)} used${w.resets ? `, resets ${new Date(w.resets).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}` : ''}` },
@@ -77,7 +78,7 @@ function meters() {
   });
   return rows.length ? h('button.accounts', { type: 'button', title: 'Used so far, and the time left until it resets. Click to refresh.', onclick: () => attempt(api('usage', {}).then(u => { store.usage = u; drawRail(); })) }, rows) : h('span');
 }
-setInterval(() => $('.accounts', rail)?.replaceWith(meters()), 30000); // the time left counts down
+setInterval(() => { const old = $('.accounts', rail); if (!old) return; const top = old.scrollTop, now = meters(); old.replaceWith(now); now.scrollTop = top; }, 30000); // the time left counts down
 
 // ---- views ----
 function clear() { view?.close(); view = null; main.replaceChildren(); dock.replaceChildren(); document.body.classList.remove('wallview', 'nodock', 'focus-agents', 'focus-changes'); }
