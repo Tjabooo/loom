@@ -188,5 +188,10 @@ i.c, i.s, i.n, i.k, i.f, i.t { font-style: normal; } i.c { color: var(--dim); fo
 :is(.focus-agents, .focus-changes) :is(.asks, .composer) { padding-left: 14px; padding-right: 14px; } :is(.focus-agents, .focus-changes) .names { display: none; } :is(.focus-agents, .focus-changes) .tabs { flex: 1; }
 #drop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 82%, transparent); pointer-events: none; } #drop p { border: 2px dashed var(--accent); border-radius: 12px; padding: 26px 44px; }
 #offline { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); z-index: 40; background: var(--alert); color: var(--bg); padding: 6px 14px; border-radius: 7px; } #toasts { position: fixed; right: 14px; bottom: 14px; z-index: 60; display: grid; gap: 6px; max-width: 420px; } .toast { background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 8px 13px; overflow-wrap: anywhere; } .toast.bad { border-color: var(--alert); }
-@media (max-width: 1050px) { body { grid-template-columns: 0 0 minmax(0, 1fr) 0 42vw; } #rail { display: none; } .row { grid-template-columns: 34px minmax(0, 1fr); } .asks, .composer, .where, .recent, .dirs { padding-left: 14px; padding-right: 14px; } }
+/* Half a laptop screen: threads and conversation; agents and changes take the list's place when asked for. */
+@media (max-width: 1050px) {
+  body, .nodock, .wallview { grid-template-columns: min(var(--rail-size), 240px) 0 minmax(0, 1fr); } body:not(.focus-agents, .focus-changes) :is(#dock, [data-split=dock]) { display: none; }
+  .focus-agents, .focus-changes { grid-template-columns: minmax(300px, 36vw) 0 minmax(0, 1fr); } :is(.focus-agents, .focus-changes) :is(#rail, [data-split=rail]) { display: none; }
+  .row { grid-template-columns: 34px minmax(0, 1fr); } .asks, .composer, .where, .recent, .dirs { padding-left: 14px; padding-right: 14px; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }

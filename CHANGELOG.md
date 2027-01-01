@@ -17,6 +17,7 @@ All notable changes to this project are listed here ([Keep a Changelog](https://
 
 ### Fixed
 
+- Narrow windows, such as half a laptop screen, showed an empty page. They now keep the thread list and the conversation, and open agents or changes when you ask for them.
 - Agents started through systemd or tmux stay under the thread that started them, instead of moving to whichever thread in that repository was opened last.
 
 ## [0.1.0] - 2026-12-31
