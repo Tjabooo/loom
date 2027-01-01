@@ -1,7 +1,7 @@
 // One conversation as a list of rows: the main thread, a sub agent's lane, or a tile on the wall.
 import { h, esc, picture, duration, count, relative, clock, attempt, api } from './util.js';
 import { prose, diffHtml, hunksOf, langOf, tally, partial, codeBlock } from './code.js';
-import { isAgentTool, isEditTool, store } from './store.js';
+import { isAgentTool, isEditTool, placeOf } from './store.js';
 
 const first = s => String(s || '').trim().split('\n')[0];
 export function summary(name, x = {}, cwd) {
@@ -83,8 +83,8 @@ export class Feed {
     if (!['tool', 'out', 'think', 'task'].includes(e.k)) this.group = null;
     switch (e.k) {
       case 'user': return this.user(e);
-      case 'text': return void this.row(e, '.text' + (e.err ? '.bad' : ''), prose(e.text));
-      case 'think': return void this.row(e, '.think', h('details', null, h('summary', null, 'Thought'), prose(e.text)));
+      case 'text': return void this.row(e, '.text' + (e.err ? '.bad' : ''), prose(e.text, this.model.meta?.machine));
+      case 'think': return void this.row(e, '.think', h('details', null, h('summary', null, 'Thought'), prose(e.text, this.model.meta?.machine)));
       case 'tool': return this.tool(e);
       case 'out': return this.out(e);
       case 'task': return this.task(e);
@@ -104,7 +104,7 @@ export class Feed {
   }
   turn(e) {
     if (e.limit) {
-      const others = store.accounts.filter(a => a.id !== e.limit.account && store.usage[a.id]?.plan && (store.usage[a.id].five?.used ?? 0) < 98);
+      const { accounts, usage } = placeOf(this.model.meta?.machine), others = accounts.filter(a => a.id !== e.limit.account && usage[a.id]?.plan && (usage[a.id].five?.used ?? 0) < 98);
       const go = id => attempt(api('command', { id: this.model.id, command: { c: 'account', account: id, go: true } }));
       return void this.row(e, '.limit', h('p', null, h('strong', null, `${e.limit.account} is out of usage`), e.limit.resets ? ` until ${clock(e.limit.resets)}. ` : '. ', others.length ? 'Another account can carry on with the same conversation.' : 'No other account has room right now.'),
         ...others.map(a => h('button', { type: 'button', onclick: () => go(a.id) }, `Continue on ${a.label}`)));
@@ -178,7 +178,7 @@ export class Feed {
     if (this.agent) return;
     const m = this.model, kids = [];
     for (const b of m.live) {
-      if (b.kind === 'text' && b.s.trim()) kids.push(h('div.row.text.now', null, this.warp(), h('div.cell', null, prose(b.s))));
+      if (b.kind === 'text' && b.s.trim()) kids.push(h('div.row.text.now', null, this.warp(), h('div.cell', null, prose(b.s, this.model.meta?.machine))));
       else if (b.kind === 'think') kids.push(h('div.row.note', null, this.warp(), h('div.cell.pulse', null, b.s.trim() ? b.s.trim().split('\n').pop().slice(-160) : 'Thinking')));
       else if (b.kind === 'tool') {
         const x = partial(b.s), [verb, what] = summary(b.name, x, m.meta?.cwd);

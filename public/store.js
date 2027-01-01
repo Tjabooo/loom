@@ -1,10 +1,20 @@
 // The window's copy of the world: threads, live events, and one Model per open thread.
 import { api, h, setHome, windowId } from './util.js';
 
-export const store = { threads: new Map(), live: [], usage: {}, accounts: [], defaults: {}, models: [], commands: [], home: '', open: null, view: 'thread', palette: null };
+export const store = { threads: new Map(), live: [], usage: {}, accounts: [], defaults: {}, models: [], commands: [], home: '', name: '', machines: [], seen: {}, open: null, view: 'thread', palette: null };
 const listeners = new Map();
 export const on = (name, fn) => { (listeners.get(name) || listeners.set(name, new Set()).get(name)).add(fn); return () => listeners.get(name).delete(fn); };
 export const fire = (name, v) => listeners.get(name)?.forEach(f => f(v));
+
+export const machineOf = id => store.machines.find(m => m.id === id);
+/** Accounts, models, commands and so on of the machine something runs on. */
+export const placeOf = id => (id && machineOf(id)?.accounts ? machineOf(id) : store);
+/** Call for a machine: leaves the name out when it is this one. */
+export const atMachine = machine => (machine ? { machine } : {});
+export function saw(id) {
+  store.seen[id] = Date.now();
+  if (!id.startsWith('w:')) api('seen', { id }).catch(() => {});
+}
 
 export const COLOURS = 7;
 export const isAgentTool = n => n === 'Agent' || n === 'Task';
@@ -117,8 +127,9 @@ try { applyPalette(JSON.parse(localStorage.palette)); } catch {}
 async function sync() {
   const s = await api('state');
   store.threads = new Map(s.threads.map(t => [t.id, t]));
-  Object.assign(store, { live: s.live, usage: s.usage, accounts: s.accounts, defaults: s.defaults, models: s.models, commands: s.commands, home: s.home });
-  setHome(s.home); applyPalette(s.palette);
+  store.seen = s.seen;
+  Object.assign(store, { live: s.live, usage: s.usage, accounts: s.accounts, defaults: s.defaults, models: s.models, commands: s.commands, home: s.home, name: s.name, machines: s.machines });
+  setHome(s.home, ...s.machines.map(m => m.home)); applyPalette(s.palette);
   if (s.font) document.documentElement.style.setProperty('--font', s.font);
 }
 export function start() {
@@ -137,6 +148,14 @@ export function start() {
           announce(); return;
         case 'thread': { const old = store.threads.get(o.meta.id); store.threads.set(o.meta.id, o.meta); fire('threads', [o.meta, old]); return; }
         case 'live': store.live = o.live; return fire('threads', []);
+        case 'machines': store.machines = o.machines; return fire('usage');
+        case 'seen': store.seen[o.id] = o.at; return fire('usage');
+        case 'sync': {
+          await sync();
+          // Whatever happened while the link was down is missing here, so read those threads again.
+          if (o.on) for (const [id, m] of models) if (m.meta?.machine === o.machine || m.error) models.delete(id);
+          return fire('sync', o);
+        }
         case 'moved': return fire('moved', o);
         case 'accounts': store.accounts = o.accounts; return fire('usage');
         case 'signin': return fire('signin', o);

@@ -5,6 +5,7 @@
     { "id": "work", "label": "Work", "dir": "~/.claude-work" }
   ],
   "defaults": { "account": "personal", "model": "opus", "effort": "high", "mode": "auto" },
+  "machines": [{ "id": "desktop", "ssh": "my-desktop" }],
   "palette": "~/.config/pattern/current/palette.json",
   "font": "",
   "browser": "",

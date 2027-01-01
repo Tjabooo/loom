@@ -18,6 +18,8 @@ A desktop workspace for Claude Code: every sub agent side by side, code changes 
   Agents a lead session started sit in a tree under it, also when they were launched through systemd. Follow them
   live, move one into loom with the same conversation, or make a copy.
 - **Agents survive.** Every thread is its own process. Close the window or restart the server and they carry on.
+- **All your machines.** Start a thread at your desk and go on with it from the laptop: linked machines show each other's threads,
+  word by word, and you can answer, approve, stop or start threads on either one. The work keeps running where it started.
 - **Several accounts.** The exact 5-hour and weekly usage of each one, and the time left until it resets, are always visible, and a thread that runs out can continue on another account
   with the same conversation. **Add an account** signs in to another one in your browser and gives it the next free
   folder (`~/.claude-2`, `~/.claude-3`…).
@@ -63,6 +65,18 @@ Everything has a default. To change something, copy [examples/config.json](examp
 Without pattern, any program can write the palette file: JSON with `colors` (`bg`, `panel`, `raised`, `line`, `fg`,
 `subtext`, `dim`, `accent`, `accent2`, `alert`, `ok`, `info`, `warn`, …) and `term` (16 terminal colours).
 
+### Several machines
+
+Install loom on each one, make sure they reach each other with `ssh` and a key, and list the others in `config.json`:
+
+```json
+{ "machines": [{ "id": "desktop", "ssh": "my-desktop" }] }
+```
+
+`ssh` is a host from your SSH config, `label` is an optional name to show, and `loom` is the path to the command there if it isn't
+`~/.local/bin/loom`. The name of the machine itself is its hostname, or `name`. List the machines on both sides to see threads both ways.
+A thread needs its machine to be awake; until then it is shown as not connected. Accounts with the same id are taken to be the same account.
+
 ## How it works
 
 `src/server.mjs` serves the window and an event stream. Each thread runs in a detached `src/runner.mjs`, which drives the `claude`
@@ -70,8 +84,11 @@ command through its streaming JSON protocol, keeps a journal in `~/.local/share/
 Sessions in terminals are followed by reading Claude Code's transcripts. That protocol and those files can change
 between Claude Code versions; `src/convert.mjs` and `src/sessions.mjs` are where that would show.
 
+Links between machines (`src/link.mjs`) are SSH tunnels to the other server, open while a loom window is. Nothing is copied: a request
+about a thread goes to the machine that runs it, and its events come back through the same tunnel.
+
 The server listens on `127.0.0.1` only and checks a key, the host and the origin on every request, because whoever reaches it can
-run commands as you. Don't put it on a network.
+run commands as you. Don't put it on a network; link machines over SSH instead.
 
 ```sh
 npm test      # or: node --test test/*.test.mjs

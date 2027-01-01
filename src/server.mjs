@@ -14,6 +14,7 @@ import { changes, git, listFiles, repoOf } from './git.mjs';
 import { followPalette, setTheme, themes } from './palette.mjs';
 import { readUsage } from './usage.mjs';
 import { cancelSignin, openLink, startSignin } from './signin.mjs';
+import { Link } from './link.mjs';
 
 process.umask(0o077);
 ensureDirs();
@@ -24,10 +25,13 @@ const here = path.dirname(new URL(import.meta.url).pathname), pub = path.join(he
 const VERSION = crypto.createHash('sha1').update(fs.readdirSync(pub).sort().map(f => fs.readFileSync(path.join(pub, f), 'utf8')).join()).digest('hex').slice(0, 12);
 
 // ---- windows ----
-const windows = new Map(); // id -> { res, watching:Set, seen }
+// A window marked `own` is loom on another machine. It only hears about what runs here, never what we heard from others.
+const windows = new Map(); // id -> { res, own, watching:Set, open, focus, heard }
 const sendTo = (w, o) => w.res.write(`data: ${JSON.stringify(o)}\n\n`);
 const broadcast = o => { const s = `data: ${JSON.stringify(o)}\n\n`; for (const w of windows.values()) w.res.write(s); };
-const lookingAt = id => [...windows.values()].some(w => w.focus && w.open === id);
+const relay = o => { for (const w of windows.values()) if (!w.own) sendTo(w, o); };
+// A laptop that fell asleep cannot tell us it stopped looking.
+const lookingAt = id => [...windows.values()].some(w => w.focus && w.open === id && (!w.own || Date.now() - w.heard < 75000));
 const palette = followPalette(cfg.palette, p => broadcast({ k: 'palette', palette: p }));
 
 // ---- threads ----
@@ -40,9 +44,12 @@ const saveMeta = t => writeJson(path.join(dirs.threads, t.meta.id, 'meta.json'),
 const sockPath = id => path.join(dirs.run, `${id}.sock`);
 
 function notify(t, body) {
-  if (!cfg.notify || lookingAt(t.meta.id)) return;
-  execFile('notify-send', ['-a', 'loom', '-i', 'loom', t.meta.title || 'loom', body.slice(0, 200)], () => {});
+  if (lookingAt(t.meta.id)) return;
+  const title = t.meta.title || 'loom';
+  for (const w of windows.values()) if (w.own) sendTo(w, { k: 'notify', id: t.meta.id, title, body });
+  popup(title, body);
 }
+function popup(title, body) { if (cfg.notify) execFile('notify-send', ['-a', 'loom', '-i', 'loom', '--', title, body.slice(0, 200)], () => {}); }
 function connect(t) {
   if (t.sock) return t.connecting || Promise.resolve(true);
   return t.connecting = new Promise(res => {
@@ -184,7 +191,7 @@ function refreshLive() {
   const idOf = s => own.get(s) || (!running.has(s) && resting.find(m => m.session === s)?.id) || 'w:' + s;
   live = all.filter(s => !own.has(s.session)).map(s => ({ ...s, moving: moves.has(s.session), parent: s.parent ? idOf(s.parent) : null }));
   const key = JSON.stringify(live.map(s => [s.session, s.busy, s.title, s.parent, s.tasks, s.moving]));
-  if (key !== liveKey) { liveKey = key; broadcast({ k: 'live', live }); }
+  if (key !== liveKey) { liveKey = key; for (const w of windows.values()) sendTo(w, { k: 'live', live: w.own ? live : allLive() }); }
 }
 setInterval(() => { if (windows.size) refreshLive(); }, 2500);
 function watcherFor(session) {
@@ -228,8 +235,77 @@ function signinEvent(o) {
   if (o.state === 'done') { broadcast({ k: 'accounts', accounts: accountList() }); usageAt = 0; refreshUsage(); }
   broadcast({ k: 'signin', ...o });
 }
-process.on('exit', () => cancelSignin());
+process.on('exit', () => { cancelSignin(); for (const l of links) l.stop?.(); });
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => process.exit());
+
+// ---- other machines ----
+const links = cfg.machines.map(m => new Link(m, {
+  event(l, o) {
+    if (o.k === 'thread') relay({ ...o, meta: { ...o.meta, machine: l.id } });
+    else if (o.k === 'live') relay({ k: 'live', live: allLive() });
+    else if (o.k === 'usage' || o.k === 'accounts') relay({ k: 'machines', machines: machines() });
+    else if (o.k === 'moved') relay({ ...o, ...(o.meta ? { meta: { ...o.meta, machine: l.id } } : {}) });
+    else if (o.k === 'notify') { if (!lookingAt(o.id)) popup(String(o.title), String(o.body)); }
+    else if (['ev', 'delta', 'progress', 'seen'].includes(o.k)) relay(o);
+  },
+  changed(l) { relay({ k: 'sync', machine: l.id, on: l.on }); },
+}));
+const machines = () => links.map(l => ({ id: l.id, label: l.label, on: l.on, ...l.facts }));
+function allLive() {
+  const here = new Set(live.map(s => s.session));
+  return live.concat(links.filter(l => l.on).flatMap(l => l.live.filter(s => !here.has(s.session)).map(s => ({ ...s, machine: l.id }))));
+}
+// Linked only while a window is open here, and for a minute after.
+let windowAt = 0;
+function tend() {
+  const own = [...windows.values()].filter(w => !w.own);
+  if (own.length) windowAt = Date.now();
+  for (const l of links) l.want(Date.now() - windowAt < 60000);
+}
+if (links.length) setInterval(tend, 5000);
+function tellLinks() {
+  const own = [...windows.values()].filter(w => !w.own), front = own.find(w => w.focus);
+  for (const l of links) l.tell({ watching: [...new Set(own.flatMap(w => [...w.watching]))].filter(id => l.has(id)), open: front?.open ?? null, focus: !!front });
+}
+const FAR = new Set(['GET /api/events', 'GET /api/changes', 'GET /api/files', 'GET /api/folders', 'GET /api/projects', 'GET /api/image', 'POST /api/threads', 'POST /api/command', 'POST /api/archive', 'POST /api/move', 'POST /api/seen']);
+/** The machine a request is for, or nothing when it is this one. */
+function linkFor(key, q, b) {
+  if (!links.length || !FAR.has(key)) return null;
+  const name = q.get('machine') || b?.machine;
+  if (name) return links.find(l => l.id === name) || fail(404, 'no such machine');
+  const id = String(q.get('id') || b?.id || (b?.session ? 'w:' + b.session : ''));
+  if (!id || threads.has(id) || live.some(s => 'w:' + s.session === id)) return null;
+  return links.find(l => l.has(id)) || null;
+}
+async function forward(l, key, url, b) {
+  url.searchParams.delete('machine');
+  if (b) {
+    delete b.machine;
+    // Images were pasted into this window, and the agent over there needs them too.
+    for (const n of b.images || b.command?.images || []) { const buf = readBlob(n); if (buf) await l.call('POST', '/api/image', { type: mimeOf(n), data: buf.toString('base64') }); }
+  }
+  const r = await l.call(key.split(' ')[0], url.pathname + url.search, b);
+  if (!r.id || !['POST /api/threads', 'POST /api/move'].includes(key)) return r;
+  l.threads.set(r.id, r);
+  return { ...r, machine: l.id };
+}
+
+// ---- what you have read, the same in every window on every machine ----
+const seenFile = path.join(dirs.data, 'seen.json'), seen = readJson(seenFile, {});
+let seenTimer;
+function markSeen(id) {
+  seen[id] = Date.now(); broadcast({ k: 'seen', id, at: seen[id] });
+  seenTimer ||= setTimeout(() => { seenTimer = null; writeJson(seenFile, seen); }, 2000);
+}
+
+/** Folders worth starting in: where you worked before, and the repositories next to those. */
+function projects() {
+  const used = [...threads.values()].map(t => t.meta.project).concat(recentSessions(cfg.accounts, 40).map(s => s.cwd)), home = os.homedir(), found = new Map();
+  const add = d => { if (found.has(d) || d === home || d.startsWith(dirs.worktrees + path.sep)) return; try { const g = path.join(d, '.git'); if (fs.statSync(g).isDirectory()) found.set(d, Math.max(...['index', 'HEAD', 'logs/HEAD'].map(f => { try { return fs.statSync(path.join(g, f)).mtimeMs; } catch { return 0; } }))); } catch {} };
+  for (const d of new Set(used)) add(d);
+  for (const up of new Set([...found.keys()].map(d => path.dirname(d)))) if (up !== home && up !== path.dirname(home) && up !== '/') try { for (const e of fs.readdirSync(up, { withFileTypes: true })) if (e.isDirectory()) add(path.join(up, e.name)); } catch {}
+  return [...found].sort((a, b) => b[1] - a[1]).slice(0, 12).map(x => x[0]);
+}
 
 // ---- http ----
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
@@ -247,16 +323,23 @@ const fail = (status, message) => { throw Object.assign(new Error(message), { st
 const threadOf = id => threads.get(id) || fail(404, 'no such thread');
 
 const api = {
-  'GET /api/state': async () => {
+  'GET /api/state': async ({ q }) => {
     refreshUsage(); refreshLive();
-    return { threads: [...threads.values()].map(t => t.meta), live, usage, palette: palette(), font: cfg.font, home: os.homedir(),
+    const own = q.get('own'), far = own ? [] : links;
+    return { name: cfg.name, machines: own ? [] : machines(), seen: Object.assign({}, ...far.map(l => l.seen), seen),
+      threads: [...threads.values()].map(t => t.meta).concat(far.flatMap(l => [...l.threads.values()].map(t => ({ ...t, machine: l.id })))), live: own ? live : allLive(), usage, palette: palette(), font: cfg.font, home: os.homedir(),
       accounts: accountList(), defaults: cfg.defaults,
       commands: readJson(path.join(dirs.data, 'commands.json'), []), models: readJson(path.join(dirs.data, 'models.json'), []) };
   },
-  'GET /api/recent': async () => { refreshLive(); const l = new Set([...[...threads.values()].map(t => t.meta.session), ...live.map(s => s.session)]); return recentSessions(cfg.accounts).filter(s => !l.has(s.session)); },
+  'GET /api/recent': async ({ q }) => { refreshLive(); const l = new Set([...[...threads.values()].map(t => t.meta.session), ...live.map(s => s.session)]); const list = recentSessions(cfg.accounts).filter(s => !l.has(s.session));
+    if (q.get('own')) return list;
+    const far = await Promise.all(links.filter(x => x.on).map(x => x.call('GET', '/api/recent?own=1').then(r => r.map(s => ({ ...s, machine: x.id })), () => []))), had = new Set(list.map(s => s.session));
+    return list.concat(far.flat().filter(s => !had.has(s.session) && had.add(s.session))).sort((a, b) => b.at - a.at); },
+  'GET /api/projects': async () => projects(),
+  'POST /api/seen': async ({ b }) => { threadOf(b.id); markSeen(b.id); return {}; },
   'GET /api/themes': async () => themes(),
   'POST /api/theme': async ({ b }) => { await setTheme(String(b.id)); return {}; },
-  'POST /api/usage': async () => { await refreshUsage(true); return usage; },
+  'POST /api/usage': async ({ q }) => { if (!q.get('own')) for (const l of links) if (l.on) l.call('POST', '/api/usage?own=1', {}).catch(() => {}); await refreshUsage(true); return usage; },
   'POST /api/signin': async ({ b }) => {
     if (b.cancel) { cancelSignin(String(b.cancel)); return {}; }
     if (b.open) { await openLink(String(b.open), !!b.private); return {}; }
@@ -264,7 +347,7 @@ const api = {
   },
   'POST /api/window': async ({ b }) => {
     const w = windows.get(b.window);
-    if (w) { w.watching = new Set(b.watching || []); w.open = b.open; w.focus = !!b.focus; }
+    if (w) { w.watching = new Set(b.watching || []); w.open = b.open; w.focus = !!b.focus; w.heard = Date.now(); if (!w.own) tellLinks(); }
     return {};
   },
   'POST /api/move': async ({ b }) => {
@@ -358,14 +441,26 @@ async function handle(req, res) {
   if (url.pathname === '/api/stream') {
     const id = q.get('window') || crypto.randomUUID();
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
-    const w = { res, watching: new Set(), open: null, focus: true };
+    const w = { res, own: !!q.get('own'), watching: new Set(), open: null, focus: true, heard: Date.now() };
     windows.set(id, w);
     sendTo(w, { k: 'hello', version: VERSION });
+    if (!w.own) tend();
     const beat = setInterval(() => res.write(': \n\n'), 20000);
-    req.on('close', () => { clearInterval(beat); if (windows.get(id) === w) windows.delete(id); });
+    req.on('close', () => { clearInterval(beat); if (windows.get(id) === w) { windows.delete(id); if (!w.own) tellLinks(); } });
     return;
   }
-  if (url.pathname.startsWith('/blob/')) { const n = url.pathname.slice(6); return serveImage(res, readBlob(n), n); }
+  if (url.pathname.startsWith('/blob/')) {
+    const n = url.pathname.slice(6); let buf = readBlob(n);
+    // Named after its contents, so whoever has it has the right one.
+    if (!buf && !q.get('own') && /^[\w.]+$/.test(n)) for (const l of links) if (l.on) { const r = await l.fetch('GET', `/blob/${n}?own=1`).catch(() => null); if (r?.status === 200) { buf = r.data; break; } }
+    return serveImage(res, buf, n);
+  }
+  const key = `${req.method} ${url.pathname}`, b = req.method === 'GET' ? null : await body(req), far = linkFor(key, q, b);
+  if (far && key === 'GET /api/image') {
+    url.searchParams.delete('machine'); const r = await far.fetch('GET', url.pathname + url.search);
+    return serveImage(res, r.status === 200 && r.data, q.get('path') || '');
+  }
+  if (far) return json(res, await forward(far, key, url, b));
   if (url.pathname === '/api/image') {
     // Pictures an agent mentions by path.
     if (req.method === 'GET') {
@@ -376,8 +471,8 @@ async function handle(req, res) {
       return serveImage(res, fs.readFileSync(p), p);
     }
   }
-  const route = api[`${req.method} ${url.pathname}`];
-  if (route) return json(res, await route({ q, b: req.method === 'GET' ? null : await body(req) }));
+  const route = api[key];
+  if (route) return json(res, await route({ q, b }));
   if (req.method !== 'GET' || url.pathname.startsWith('/api/')) fail(404, 'not found');
   const file = path.join(pub, path.normalize(url.pathname === '/' ? '/index.html' : url.pathname));
   if (!file.startsWith(pub + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) fail(404, 'not found');

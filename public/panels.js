@@ -2,7 +2,7 @@
 import { h, api, attempt, duration, count, base, relative } from './util.js';
 import { Feed, liveCode } from './feed.js';
 import { diffHtml, langOf, partial } from './code.js';
-import { COLOURS, childrenOf, command, isEditTool, model, store } from './store.js';
+import { COLOURS, childrenOf, command, isEditTool, machineOf, model, store } from './store.js';
 
 const facts = a => [a.start && duration((a.end || Date.now()) - a.start), a.tokens && `${count(a.tokens)} tok`, a.tools && `${a.tools} steps`].filter(Boolean).join(' · ');
 
@@ -204,14 +204,14 @@ export class Wall {
       }
       const x = m.meta || {}, state = a ? 'running' : x.state;
       t.name.textContent = a ? a.desc : x.title || 'New thread';
-      t.sub.textContent = a ? facts(a) : [base(x.project || x.cwd), x.account, x.parent && 'agent', { waiting: 'needs you', idle: 'quiet', agents: 'agents working' }[state]].filter(Boolean).join(' · ');
+      t.sub.textContent = a ? facts(a) : [machineOf(x.machine)?.label, base(x.project || x.cwd), x.account, x.parent && 'agent', { waiting: 'needs you', idle: 'quiet', agents: 'agents working' }[state]].filter(Boolean).join(' · ');
       t.el.classList.toggle('over', state === 'idle'); t.el.classList.toggle('needs', state === 'waiting');
     }
     const n = this.tiles.size, order = [...want.keys()].map(k => this.tiles.get(k).el);
     if (order.some((el, i) => this.grid.children[i] !== el)) this.grid.append(...order);
     this.grid.style.setProperty('--n', Math.max(1, Math.min(n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4, Math.floor(this.grid.clientWidth / 320))));
     const busy = [...want.keys()].length;
-    this.head.textContent = busy ? `${busy} agent${busy > 1 ? 's' : ''} on this machine` : 'Everything running';
+    this.head.textContent = busy ? `${busy} agent${busy > 1 ? 's' : ''} at work` : 'Everything running';
     if (!n && !this.none) this.grid.append(this.none = h('p.quiet', null, 'Nothing is running. Start a thread, or run claude in any terminal and it shows up here.')); else if (n) { this.none?.remove(); this.none = null; }
     const key = ids.join(); if (key !== this.key) { this.key = key; this.onIds?.(ids); }
   }

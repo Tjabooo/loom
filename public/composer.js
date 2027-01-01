@@ -1,7 +1,7 @@
 // Where you write: text, images, slash commands, @files, and the settings for the thread.
 import { h, api, attempt, menu, toast, picture, base, count, tilde, left, percent, windowNow } from './util.js';
 import { addAccount } from './accounts.js';
-import { command, isEditTool, store } from './store.js';
+import { atMachine, command, isEditTool, placeOf } from './store.js';
 import { diffHtml, hunksOf, langOf, prose } from './code.js';
 
 const OK = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
@@ -45,15 +45,15 @@ export class Composer {
   grow() { this.input.style.height = 'auto'; this.input.style.height = Math.min(this.input.scrollHeight, innerHeight * .4) + 'px'; }
   focus() { this.input.focus(); }
   draw() {
-    const s = this.get(), model = [...store.models, ...MODELS].find(m => m.id === s.model), acc = store.accounts.find(a => a.id === s.account);
+    const s = this.get(), at = placeOf(s.machine), model = [...at.models, ...MODELS].find(m => m.id === s.model), acc = at.accounts.find(a => a.id === s.account);
     const chip = (label, title, items) => h('button.quietly', { type: 'button', title, onclick: e => menu(e.currentTarget, items()) }, label);
     const efforts = model?.effort?.length ? model.effort : EFFORT;
     this.opts.replaceChildren(...[
-      store.accounts.length > 1 && chip(acc?.label || s.account, 'Account', () => store.accounts.map(a => {
-        const u = store.usage[a.id], say = (w, name) => (w ? `${name} ${percent(w.used)}${w.resets ? `, ${left(w.resets)} left` : ''}` : '');
+      at.accounts.length > 1 && chip(acc?.label || s.account, 'Account', () => at.accounts.map(a => {
+        const u = at.usage[a.id], say = (w, name) => (w ? `${name} ${percent(w.used)}${w.resets ? `, ${left(w.resets)} left` : ''}` : '');
         return { label: a.label, on: a.id === s.account, about: !u ? '' : !u.plan ? 'not signed in' : [say(windowNow(u.five), '5 h'), say(windowNow(u.week), 'week')].filter(Boolean).join(' · '), run: () => this.set('account', a.id) };
-      }).concat('-', { label: 'Add an account', run: addAccount })),
-      chip(model?.name || s.model, 'Model', () => (store.models.length ? store.models : MODELS).map(m => ({ label: m.name, about: m.about, on: m.id === s.model, run: () => this.set('model', m.id) }))),
+      }).concat(s.machine ? [] : ['-', { label: 'Add an account', run: addAccount }])),
+      chip(model?.name || s.model, 'Model', () => (at.models.length ? at.models : MODELS).map(m => ({ label: m.name, about: m.about, on: m.id === s.model, run: () => this.set('model', m.id) }))),
       chip(s.effort || 'effort', 'Effort', () => efforts.map(e => ({ label: e, on: e === s.effort, run: () => this.set('effort', e) }))),
       chip(MODES.find(m => m.id === s.mode)?.label || s.mode, 'Permissions (Shift+Tab)', () => MODES.map(m => ({ label: m.label, about: m.about, on: m.id === s.mode, run: () => this.set('mode', m.id) }))),
       s.context && s.contextMax ? h('span.ctx', { title: `${count(s.context)} of ${count(s.contextMax)} tokens in context` }, h('i', { style: `width:${Math.min(100, s.context / s.contextMax * 100)}%` })) : null,
@@ -98,8 +98,8 @@ export class Composer {
   async suggest() {
     const upto = this.input.value.slice(0, this.input.selectionStart), slash = upto.match(/^\/([\w:-]*)$/), at = upto.match(/(?:^|\s)@([^\s@]*)$/);
     const mine = this.asked = {}; let found = [];
-    if (slash) found = store.commands.filter(c => c.name.toLowerCase().includes(slash[1].toLowerCase())).sort((a, b) => b.name.startsWith(slash[1]) - a.name.startsWith(slash[1])).slice(0, 10).map(c => ({ text: '/' + c.name, about: c.description, from: 0 }));
-    else if (at) found = (await api(`files?${new URLSearchParams({ cwd: this.cwd(), q: at[1] })}`).catch(() => [])).map(f => ({ text: '@' + f, from: upto.length - at[1].length - 1 }));
+    if (slash) found = placeOf(this.get().machine).commands.filter(c => c.name.toLowerCase().includes(slash[1].toLowerCase())).sort((a, b) => b.name.startsWith(slash[1]) - a.name.startsWith(slash[1])).slice(0, 10).map(c => ({ text: '/' + c.name, about: c.description, from: 0 }));
+    else if (at) found = (await api(`files?${new URLSearchParams({ cwd: this.cwd(), q: at[1], ...atMachine(this.get().machine) })}`).catch(() => [])).map(f => ({ text: '@' + f, from: upto.length - at[1].length - 1 }));
     if (mine !== this.asked) return;
     this.found = found; this.pos = 0; this.end = upto.length; this.drawHint();
   }
@@ -122,7 +122,7 @@ export function askCard(m, e) {
   const x = e.input, body = [];
   if (e.tool === 'ExitPlanMode') {
     const say = h('textarea', { rows: 1, placeholder: 'What should change? (optional)', 'aria-label': 'Feedback on the plan' });
-    return h('div.ask', null, h('p', null, 'Start on this plan?'), plan(x.plan || ''), say, h('div.btns', null,
+    return h('div.ask', null, h('p', null, 'Start on this plan?'), plan(x.plan || '', m.meta?.machine), say, h('div.btns', null,
       h('button.go', { type: 'button', onclick: () => answer({ allow: true }) }, 'Start'), h('button', { type: 'button', onclick: () => answer({ allow: false, message: say.value.trim() || 'Keep planning.' }) }, 'Keep planning')));
   }
   if (x.command) body.push(h('pre', null, x.command)); else if (isEditTool(e.tool)) body.push(h('small', null, tilde(x.file_path)), h('div.diff.peek', { html: diffHtml(hunksOf(e.tool, x), langOf(x.file_path), { limit: 200 }).html }));
@@ -135,7 +135,7 @@ export function askCard(m, e) {
     always ? h('button', { type: 'button', onclick: () => answer({ allow: true, always: true }) }, always) : null,
     h('button', { type: 'button', onclick: () => answer({ allow: false }) }, 'Refuse')));
 }
-const plan = t => { const p = prose(t); p.classList.add('plan'); return p; };
+const plan = (t, machine) => { const p = prose(t, machine); p.classList.add('plan'); return p; };
 function describeRule(list) {
   const u = list[0];
   if (u.type === 'setMode') return u.mode === 'acceptEdits' ? 'Allow all edits' : `Switch to ${u.mode}`;

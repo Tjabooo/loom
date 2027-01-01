@@ -43,9 +43,9 @@ export const left = t => {
 export const percent = n => `${+n.toFixed(1)}%`;
 /** A usage window as it is right now: once its reset has passed it is empty until the next reading. */
 export const windowNow = w => (w?.resets && w.resets <= Date.now() ? { used: 0, resets: null } : w);
-let home = '';
-export const setHome = d => { home = d; };
-export const tilde = p => (home && p?.startsWith(home) ? '~' + p.slice(home.length) : p || '');
+let homes = [];
+export const setHome = (...list) => { homes = [...new Set(list.filter(Boolean))]; };
+export const tilde = p => { const d = homes.find(x => p === x || p?.startsWith(x + '/')); return d ? '~' + p.slice(d.length) : p || ''; };
 export const base = p => (p || '').replace(/\/$/, '').split('/').pop() || p;
 export const relative = (p, cwd) => (cwd && p?.startsWith(cwd + '/') ? p.slice(cwd.length + 1) : tilde(p));
 

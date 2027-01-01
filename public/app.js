@@ -1,5 +1,5 @@
 import { $, h, api, askText, attempt, menu, toast, ago, base, tilde, clock, left, percent, windowNow } from './util.js';
-import { announce, childrenOf, command, model, on, reload, start, store } from './store.js';
+import { announce, atMachine, childrenOf, command, machineOf, model, on, placeOf, reload, saw, start, store } from './store.js';
 import { Feed } from './feed.js';
 import { Agents, Changes, Wall } from './panels.js';
 import { Composer, askCard } from './composer.js';
@@ -12,15 +12,15 @@ let view = null; // what is on screen: { close(), refresh(), composer }
 const STATE = { running: 'working', agents: 'agents working', waiting: 'needs you' };
 function item(t, id) {
   const say = [STATE[t.state] || '', t.agents ? `${t.agents} agent${t.agents > 1 ? 's' : ''}` : ''].filter(Boolean);
-  const unread = !id.startsWith('w:') && t.updated > (+localStorage['seen:' + id] || 0) + 1500 && t.state === 'idle' && store.open !== id;
+  const unread = !id.startsWith('w:') && t.updated > (store.seen[id] || +localStorage['seen:' + id] || 0) + 1500 && t.state === 'idle' && store.open !== id;
   return h('button.item' + (store.open === id && store.view !== 'wall' ? '.on' : '') + (t.state && t.state !== 'idle' ? '.' + t.state : '') + (unread ? '.unread' : ''),
-    { type: 'button', onclick: () => open(id), oncontextmenu: e => { e.preventDefault(); if (!id.startsWith('w:')) threadMenu(e.currentTarget, t); } },
-    h('span', null, t.title || 'New thread'), h('small', null, say.length ? (t.state !== 'waiting' && t.agents ? say.at(-1) : say[0]) : ago(t.updated || t.at)));
+    { type: 'button', title: [t.title, tilde(t.project || t.cwd), t.machine && `on ${machineOf(t.machine)?.label}`].filter(Boolean).join('\n'), onclick: () => open(id), oncontextmenu: e => { e.preventDefault(); if (!id.startsWith('w:')) threadMenu(e.currentTarget, t); } },
+    h('span', null, t.title || 'New thread'), t.machine ? h('small.machine' + (machineOf(t.machine)?.on ? '' : '.off'), null, machineOf(t.machine)?.label) : null, h('small', null, say.length ? (t.state !== 'waiting' && t.agents ? say.at(-1) : say[0]) : ago(t.updated || t.at)));
 }
 function threadMenu(anchor, t) {
   menu(anchor, [
     { label: 'Rename', run: () => askText('Name this thread', t.title, title => attempt(command(t.id, { c: 'set', title }))) },
-    { label: 'Copy the resume command', run: () => { const a = store.accounts.find(x => x.id === t.account); navigator.clipboard.writeText(`cd ${JSON.stringify(t.cwd)} && claude --resume ${t.session}`); toast(`Copied. It runs on whichever account you start it with; this thread is on ${a?.label}.`); } },
+    { label: 'Copy the resume command', run: () => { const a = placeOf(t.machine).accounts.find(x => x.id === t.account); navigator.clipboard.writeText(`cd ${JSON.stringify(t.cwd)} && claude --resume ${t.session}`); toast(`Copied. ${t.machine ? `Run it on ${machineOf(t.machine)?.label}. ` : ''}It runs on whichever account you start it with; this thread is on ${a?.label}.`); } },
     '-',
     { label: 'Archive', about: 'Stops it if it is running', run: () => attempt(api('archive', { id: t.id, archived: true }).then(() => { if (store.open === t.id) open(null); })) },
   ]);
@@ -49,24 +49,30 @@ function outside() {
   return out;
 }
 function drawRail() {
-  const groups = new Map();
-  for (const t of [...store.threads.values()].filter(t => !t.archived).sort((a, b) => b.updated - a.updated)) (groups.get(t.project) || groups.set(t.project, []).get(t.project)).push(t);
+  // By when they were last active, not by folder: where a thread was started says little about what it is about.
+  const groups = new Map(), today = new Date().setHours(0, 0, 0, 0), yesterday = new Date(today - 1).setHours(0, 0, 0, 0);
+  for (const t of [...store.threads.values()].filter(t => !t.archived).sort((a, b) => b.updated - a.updated)) { const d = t.updated >= today ? 'Today' : t.updated >= yesterday ? 'Yesterday' : 'Earlier'; (groups.get(d) || groups.set(d, []).get(d)).push(t); }
+  const away = store.machines.filter(m => !m.on).map(m => m.label);
   const busy = [...store.threads.values()].filter(t => t.state && t.state !== 'idle').length + store.live.filter(s => s.busy).length;
   const scroll = $('.threads', rail)?.scrollTop || 0;
   rail.replaceChildren(
-    h('div.top', null, h('button.new', { type: 'button', title: 'Ctrl+N', onclick: () => open(null) }, 'New thread'), h('button.wallbtn' + (store.view === 'wall' ? '.on' : ''), { type: 'button', title: 'Everything running on this machine (Ctrl+E)', onclick: () => show('wall') }, busy ? `Wall ${busy}` : 'Wall')),
+    h('div.top', null, h('button.new', { type: 'button', title: 'Ctrl+N', onclick: () => open(null) }, 'New thread'), h('button.wallbtn' + (store.view === 'wall' ? '.on' : ''), { type: 'button', title: 'Everything running (Ctrl+E)', onclick: () => show('wall') }, busy ? `Wall ${busy}` : 'Wall')),
     h('div.threads', null,
-      ...[...groups].map(([dir, list]) => h('section', null, h('h3', { title: tilde(dir) }, base(tilde(dir))), list.slice(0, 30).map(t => branch(t, t.id)))),
+      ...[...groups].map(([day, list]) => h('section', null, h('h3', null, day), list.slice(0, 60).map(t => branch(t, t.id)))),
       store.live.length ? h('section', null, h('h3', { title: 'Claude Code sessions running outside loom. You can follow them here.' }, 'In terminals'),
-        outside()) : null),
+        outside()) : null,
+      away.length ? h('p.away', { title: 'Its threads show up as soon as it can be reached' }, `${away.join(' and ')} ${away.length > 1 ? 'are' : 'is'} not connected`) : null),
     meters(), h('button.addaccount', { type: 'button', title: 'Sign in to another Claude account', onclick: addAccount }, 'Add an account'));
   $('.threads', rail).scrollTop = scroll;
 }
 function meters() {
   const line = (w, name, about) => h('div.window' + (w.used >= 90 ? '.high' : ''), { title: `${about}: ${percent(w.used)} used${w.resets ? `, resets ${new Date(w.resets).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}` : ''}` },
     h('small', null, name), h('span.meter', null, h('i', { style: `width:${Math.min(100, w.used)}%` })), h('b', null, percent(w.used)), h('small', null, w.resets ? left(w.resets) : ''));
-  const rows = store.accounts.filter(a => store.usage[a.id]?.plan || store.usage[a.id]?.five).map(a => {
-    const u = store.usage[a.id], five = windowNow(u.five), week = windowNow(u.week);
+  // An account that is signed in on several machines is listed once, with the latest reading.
+  const all = new Map();
+  for (const at of [store, ...store.machines.filter(m => m.accounts)]) for (const a of at.accounts) { const u = at.usage[a.id]; if ((u?.plan || u?.five) && !(all.get(a.id)?.u.at >= u.at)) all.set(a.id, { a, u }); }
+  const rows = [...all.values()].map(({ a, u }) => {
+    const five = windowNow(u.five), week = windowNow(u.week);
     return h('div.account', null, h('span', { title: `Read at ${clock(u.at)}` }, a.label), five ? line(five, '5 h', 'Five hours') : null, week ? line(week, 'week', 'This week') : null);
   });
   return rows.length ? h('button.accounts', { type: 'button', title: 'Used so far, and the time left until it resets. Click to refresh.', onclick: () => attempt(api('usage', {}).then(u => { store.usage = u; drawRail(); })) }, rows) : h('span');
@@ -99,7 +105,7 @@ function open(id, returning) {
   store.open = id; if (id && !id.startsWith('w:')) localStorage.open = id;
   clear();
   if (!id) { fresh(); announce([]); return drawRail(); }
-  localStorage['seen:' + id] = Date.now();
+  saw(id);
   thread(id); drawRail();
   document.body.classList.toggle('focus-agents', store.view === 'agents'); document.body.classList.toggle('focus-changes', store.view === 'changes'); drawTabs();
 }
@@ -123,7 +129,7 @@ function thread(id, given) {
   const refresh = () => {
     const t = m.meta; if (!t) return;
     title.textContent = t.title || 'New thread'; document.title = `${t.state === 'waiting' ? '(!) ' : ''}${t.title || 'loom'}`;
-    where.textContent = [tilde(t.project || t.cwd), t.worktree ? 'own copy' : '', t.copyOf ? 'a copy' : '', t.elsewhere ? (t.ended ? 'ended' : 'in a terminal') : ''].filter(Boolean).join(' · ');
+    where.textContent = [t.machine ? `on ${machineOf(t.machine)?.label}${machineOf(t.machine)?.on ? '' : ', not connected'}` : '', `started in ${tilde(t.project || t.cwd)}`, t.worktree ? 'own copy' : '', t.copyOf ? 'a copy' : '', t.elsewhere ? (t.ended ? 'ended' : 'in a terminal') : ''].filter(Boolean).join(' · ');
     if (foot instanceof Composer) foot.draw(); else terminalFoot(foot, t, id.slice(2));
     const lead = t.parent && nameOf(t.parent); up.hidden = !lead; up.textContent = lead ? `‹ ${lead}` : '';
     feed.drawLive(); agents.draw();
@@ -145,7 +151,7 @@ function terminalFoot(foot, t, session) {
   if (foot.dataset.key === key) return; foot.dataset.key = key;
   const act = (label, about, run, main) => h(main ? 'button.go' : 'button.quietly', { type: 'button', title: about, onclick: e => { const b = e.currentTarget; b.disabled = true; attempt(Promise.resolve(run()).finally(() => { b.disabled = false; })); } }, label);
   const now = () => api('move', { session }).then(arrive);
-  const copy = act('Make a copy', 'Starts a second conversation from here. The terminal keeps the original.', () => api('threads', { resume: session, cwd: t.cwd, title: t.title, account: t.account }).then(x => { store.threads.set(x.id, x); open(x.id); }));
+  const copy = act('Make a copy', 'Starts a second conversation from here. The terminal keeps the original.', () => api('threads', { resume: session, cwd: t.cwd, title: t.title, account: t.account, ...atMachine(t.machine) }).then(x => { store.threads.set(x.id, x); open(x.id); }));
   if (t.ended) return foot.replaceChildren(h('p', null, 'This session has ended.'), act('Continue it here', 'Goes on with the same conversation', now, true));
   // Moving an agent would end it while its lead waits for the report.
   if (lead) return foot.replaceChildren(h('p', null, 'Live view of an agent. It answers to its lead, so write to the lead instead.'), copy, act('Back to the lead', 'Esc', async () => open(t.parent), true));
@@ -162,31 +168,35 @@ function arrive(t) {
 }
 
 // ---- new thread ----
-function fresh() {
+function fresh(machine = localStorage.machine || '') {
   store.view = 'thread'; document.body.classList.add('nodock'); document.title = 'loom';
-  const s = { ...store.defaults, ...JSON.parse(localStorage.last || '{}') };
-  if (!store.accounts.some(a => a.id === s.account)) s.account = store.defaults.account;
-  const dirs = [...new Set([...store.threads.values()].sort((a, b) => b.updated - a.updated).map(t => t.project))];
-  s.cwd ||= dirs[0] || store.home;
-  const folder = h('input', { value: tilde(s.cwd), 'aria-label': 'Folder', spellcheck: false, list: 'folders', oninput: async () => { const l = await api('folders?q=' + encodeURIComponent(folder.value)).catch(() => []); dl.replaceChildren(...l.map(d => h('option', { value: tilde(d) }))); } });
+  if (machine && !machineOf(machine)?.on) machine = '';
+  const at = placeOf(machine), last = 'last' + (machine && ':' + machine), s = { ...at.defaults, ...JSON.parse(localStorage[last] || '{}'), machine };
+  if (!at.accounts.some(a => a.id === s.account)) s.account = at.defaults.account;
+  s.cwd ||= [...store.threads.values()].filter(t => (t.machine || '') === machine).sort((a, b) => b.updated - a.updated)[0]?.project || at.home;
+  const folder = h('input', { value: tilde(s.cwd), 'aria-label': 'Folder', spellcheck: false, list: 'folders', oninput: async () => { const l = await api('folders?' + new URLSearchParams({ q: folder.value, ...atMachine(machine) })).catch(() => []); dl.replaceChildren(...l.map(d => h('option', { value: tilde(d) }))); } });
   const dl = h('datalist', { id: 'folders' }), own = h('input', { type: 'checkbox' });
-  const cwd = () => folder.value.trim().replace(/^~(?=\/|$)/, store.home) || store.home;
+  const cwd = () => folder.value.trim().replace(/^~(?=\/|$)/, at.home) || at.home;
   const c = new Composer({
     key: 'new', cwd, get: () => s, set: (k, v) => { s[k] = v; c.draw(); },
     send: async x => {
-      const t = await api('threads', { ...x, cwd: cwd(), account: s.account, model: s.model, effort: s.effort, mode: s.mode, worktree: own.checked });
-      localStorage.last = JSON.stringify({ cwd: cwd(), account: s.account, model: s.model, effort: s.effort, mode: s.mode });
+      const t = await api('threads', { ...x, cwd: cwd(), account: s.account, model: s.model, effort: s.effort, mode: s.mode, worktree: own.checked, ...atMachine(machine) });
+      localStorage.machine = machine; localStorage[last] = JSON.stringify({ cwd: cwd(), account: s.account, model: s.model, effort: s.effort, mode: s.mode });
       store.threads.set(t.id, t); setTimeout(() => open(t.id));
     },
   });
-  const recent = h('div.recent');
-  main.append(h('div.start', null, h('div.where', null, h('label', null, 'Work in ', folder, dl), h('label.check', { title: 'Makes a git worktree on its own branch, so this thread cannot disturb your files' }, own, 'in its own copy')), c.el,
-    dirs.length > 1 ? h('div.dirs', null, dirs.slice(0, 6).map(d => h('button.quietly', { type: 'button', onclick: () => { folder.value = tilde(d); c.focus(); } }, base(tilde(d))))) : null, recent));
+  const recent = h('div.recent'), places = h('div.dirs');
+  const mark = () => { for (const b of places.children) b.setAttribute('aria-pressed', String(b.title === folder.value.trim())); };
+  folder.addEventListener('input', mark);
+  const where = store.machines.length ? h('div.machines', { role: 'group', 'aria-label': 'Machine' }, [{ id: '', label: store.name, on: true }, ...store.machines].map(m => h('button', { type: 'button', 'aria-pressed': String(m.id === machine), disabled: !m.on, title: m.on ? `Runs on ${m.label}` : `${m.label} is not connected`, onclick: () => { c.save(); view.close(); main.replaceChildren(); fresh(m.id); } }, m.label))) : null;
+  main.append(h('div.start', null, h('div.where', null, where, h('label', null, 'Work in ', folder, dl), h('label.check', { title: 'Makes a git worktree on its own branch, so this thread cannot disturb your files' }, own, 'in its own copy')), c.el,
+    places, recent));
+  api('projects' + (machine ? '?machine=' + machine : '')).then(l => { places.replaceChildren(...[at.home, ...l].map(d => h('button.quietly', { type: 'button', title: tilde(d), onclick: () => { folder.value = tilde(d); mark(); c.focus(); } }, d === at.home ? 'home folder' : base(d)))); mark(); }).catch(() => {});
   c.focus();
-  view = { composer: c, refresh: () => c.draw(), close() {} };
+  view = { composer: c, blank: () => !c.input.value && !c.images.length, refresh: () => c.draw(), close() {} };
   api('recent').then(l => {
     if (!l.length) return;
-    recent.append(h('h2', null, 'Pick up where you left off'), ...l.slice(0, 40).map(r => h('button', { type: 'button', title: r.prompt, onclick: () => attempt(api('threads', { resume: r.session, cwd: r.cwd, title: r.title, account: s.account }).then(t => { store.threads.set(t.id, t); open(t.id); })) }, h('span', null, r.title), h('small', null, `${base(tilde(r.cwd))} · ${ago(r.at)}`))));
+    recent.append(h('h2', null, 'Pick up where you left off'), ...l.slice(0, 40).map(r => h('button', { type: 'button', title: r.prompt, onclick: () => attempt(api('threads', { resume: r.session, cwd: r.cwd, title: r.title, ...(r.machine === (machine || undefined) ? { account: s.account } : {}), ...atMachine(r.machine) }).then(t => { store.threads.set(t.id, t); open(t.id); })) }, h('span', null, r.title), h('small', null, [machineOf(r.machine)?.label, base(tilde(r.cwd)), ago(r.at)].filter(Boolean).join(' · ')))));
   }).catch(() => {});
 }
 
@@ -195,8 +205,8 @@ async function everything() {
   const list = await api('themes').catch(() => []);
   menu(null, [
     { label: 'New thread', about: 'Ctrl+N', run: () => open(null) }, { label: 'Wall', about: 'Ctrl+E', run: () => show('wall') }, { label: 'Add an account', about: 'Sign in to another Claude account', run: addAccount },
-    ...[...store.threads.values()].filter(t => !t.archived).sort((a, b) => b.updated - a.updated).map(t => ({ label: t.title || 'New thread', about: base(tilde(t.project)), run: () => open(t.id) })),
-    ...store.live.map(s => ({ label: s.title, about: 'in a terminal', run: () => open('w:' + s.session) })),
+    ...[...store.threads.values()].filter(t => !t.archived).sort((a, b) => b.updated - a.updated).map(t => ({ label: t.title || 'New thread', about: [machineOf(t.machine)?.label, base(tilde(t.project))].filter(Boolean).join(' · '), run: () => open(t.id) })),
+    ...store.live.map(s => ({ label: s.title, about: s.machine ? `in a terminal on ${machineOf(s.machine)?.label}` : 'in a terminal', run: () => open('w:' + s.session) })),
     ...list.map(t => ({ label: `Theme: ${t.name}`, about: t.about, on: false, run: () => { toast(`Switching the desktop to ${t.name}`); attempt(api('theme', { id: t.id })); } })),
   ], { search: 'Go to a thread, or change the theme', wide: true });
 }
@@ -245,12 +255,20 @@ addEventListener('pointerdown', e => {
 
 let railTimer;
 const railSoon = () => { railTimer ||= setTimeout(() => { railTimer = 0; drawRail(); }, 60); };
-on('threads', ([t]) => { if (t && t.id === store.open) localStorage['seen:' + t.id] = Date.now(); railSoon(); if (store.view !== 'wall' && store.open) view?.refresh?.(); });
+on('threads', ([t, old]) => { if (t && t.id === store.open) { if (t.state === 'idle' && old?.state !== 'idle') saw(t.id); else store.seen[t.id] = Date.now(); } railSoon(); if (store.view !== 'wall' && store.open) view?.refresh?.(); });
 on('usage', () => { railSoon(); view?.composer?.draw(); });
 on('moved', o => { if (o.error) return toast(o.error, true); if (store.open === 'w:' + o.session) arrive(o.meta); else { const was = store.open, v = store.view; arrive(o.meta); if (v === 'wall') show('wall'); else open(was); toast(`${o.meta.title} moved to loom`); } });
+let wanted = localStorage.open;
+on('sync', o => {
+  if (store.view === 'wall') return o.on ? show('wall') : drawRail();
+  // The thread this window last showed runs on a machine that has only now answered.
+  if (!store.open && wanted && view?.blank?.() && store.threads.get(wanted)?.machine === o.machine) { const id = wanted; wanted = null; return open(id); }
+  const mine = store.open && (store.threads.get(store.open) || store.live.find(s => 'w:' + s.session === store.open))?.machine === o.machine;
+  if (o.on && mine) open(store.open, true); else if (!store.open && view?.blank?.()) open(null, true); else { drawRail(); view?.refresh?.(); }
+});
 on('reset', () => { if (store.view === 'wall') show('wall'); else open(store.open); });
 setInterval(drawRail, 60000);
 
 await start();
-const wanted = localStorage.open;
 open(store.threads.has(wanted) && !store.threads.get(wanted).archived ? wanted : null);
+setTimeout(() => { wanted = null; }, 15000); // later on, a machine that comes back must not pull you to another thread

@@ -6,8 +6,14 @@ All notable changes to this project are listed here ([Keep a Changelog](https://
 
 ### Added
 
+- Several machines: linked over SSH, they show each other's threads live, and you can go on with a thread from any of them or start one on another machine. What you have read is shared too.
+- A new thread suggests your recent repositories as folders.
 - Add an account: sign in to another Claude account from the window, in your browser or a private window. It is ready to use at once.
 - Each account shows the exact percentage used of its 5 hours and its week, and the time left until each resets.
+
+### Changed
+
+- The thread list is sorted by day instead of by the folder a thread was started in.
 
 ### Fixed
 

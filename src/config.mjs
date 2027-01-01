@@ -57,6 +57,10 @@ export function loadConfig() {
     idleMinutes: user.idleMinutes ?? 45,
     notify: user.notify ?? true,
     browser: user.browser || '',
+    name: String(user.name || os.hostname()),
+    // Other machines that run loom: { id, ssh }, where ssh is a host you can reach with a key.
+    machines: (Array.isArray(user.machines) ? user.machines : []).filter(m => /^[\w-]+$/.test(m?.id || '') && m.ssh)
+      .map(m => ({ id: m.id, label: m.label || m.id, ssh: String(m.ssh), loom: m.loom || '~/.local/bin/loom' })),
     onAccountAdded: Array.isArray(user.onAccountAdded) ? user.onAccountAdded.map(x => expand(String(x))) : null,
   };
 }

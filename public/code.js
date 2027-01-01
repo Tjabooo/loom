@@ -177,12 +177,12 @@ export function markdown(src) {
   return out;
 }
 /** Markdown as an element, with any local image the text points to shown below it. */
-export function prose(text) {
+export function prose(text, machine) {
   const el = h('div.prose', { html: markdown(text) });
   const seen = new Set();
   for (const m of text.matchAll(/(?:^|[\s(`"'])((?:~|\/)[^\s`"')]+\.(?:png|jpe?g|webp|gif))\b/gi)) {
     if (seen.size >= 6 || seen.has(m[1])) continue;
-    seen.add(m[1]); el.append(picture('/api/image?path=' + encodeURIComponent(m[1])));
+    seen.add(m[1]); el.append(picture('/api/image?' + new URLSearchParams({ path: m[1], ...(machine ? { machine } : {}) })));
   }
   return el;
 }
